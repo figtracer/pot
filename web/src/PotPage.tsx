@@ -471,7 +471,7 @@ function Open({ pot, busy, run, say, go }: Props) {
   }, [myTurn])
 
   // The 3D pot follows the pot's state: coins for each currency, cracks for
-  // the approvals so far, one gold seam for each proposal that has landed.
+  // the approvals so far, one mend line for each proposal that has landed.
   const amounts = currencies.map((c) => {
     const entry = pot.balances.find((b) => same(b.token, c.token))
     return entry ? dollars(entry.amount) : 0

@@ -151,7 +151,7 @@ export function payOut(count: number) {
   }
 }
 
-/** The repair: shards closing with soft ticks, then gold setting as a warm chord. */
+/** The repair: shards closing with soft ticks, then a soft chord as the pot is whole again. */
 export function mend(seconds: number) {
   const t = now()
   for (let i = 0; i < 16; i++) {

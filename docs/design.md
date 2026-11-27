@@ -53,7 +53,7 @@ stay the same.
   the synthesized sounds.
 - `web/src/scene/` is the 3D pot. `types.ts` is the contract between its
   parts: `stage.ts` (renderer, light, camera), `vessel.ts` (the ceramic pot, its
-  cracks, shards and gold repair), `physics.ts` and `coins.ts` (Rapier bodies
+  cracks, shards and repair), `physics.ts` and `coins.ts` (Rapier bodies
   and the coins). `director.ts` turns pot state into what the scene does:
   balance to coins, approvals to cracks, a landed proposal to a break and a
   repair. The scene loads after the page and the app works without it.

@@ -153,7 +153,7 @@ export class Director {
     this.stage.flash(at, '#fff3d6', strength * 0.6)
   }
 
-  /** The gold seams an old pot already has. */
+  /** The mend lines an old pot already has. */
   setRepairs(count: number) {
     this.vessel.setRepairs(count)
   }
@@ -161,7 +161,7 @@ export class Director {
   /**
    * A proposal reached its threshold: the pot breaks, `paid` dollars of coins
    * of one currency fly away, the rest gather, and the pot is repaired with
-   * one more gold seam.
+   * one more fine line.
    */
   land(paid: number, currency = 0) {
     return this.queue(async () => {
@@ -191,7 +191,7 @@ export class Director {
       this.bodies = []
       sound.mend(1.8)
       await Promise.all([vessel.reassemble(1.8), coins.gather()])
-      stage.flash(heart, '#ffcf6b', 0.9)
+      stage.flash(heart, '#ffffff', 0.45)
       physics.setContainer(vessel.cavity)
       coins.release()
       sound.coins(Math.min(coins.count, 8), 0.5, 0.06)

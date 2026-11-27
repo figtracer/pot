@@ -42,7 +42,7 @@ export type Seg = {
   ka: number
   kb: number
   inner: boolean
-  /** The two shards the line parts. The owner carries the gold seam when broken. */
+  /** The two shards the line parts. The owner carries the mend line when broken. */
   owner: number
   other: number
 }

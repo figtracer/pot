@@ -31,8 +31,8 @@ approve it. No seed phrase, no hardware wallet and no contract.
   claims one with a link to their work, and the members approve the payout.
 - You can have many pots. Each has its own colour, which every member sees.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
-  it, the last one breaks it and the paid coins fly off, and it is repaired with
-  one more gold seam. Each currency has its own coin.
+  it, the last one breaks it and the paid coins fly off, and it is mended,
+  which leaves one more fine line. Each currency has its own coin.
 - The server is a mailbox. It stores the pot's configuration and passes requests
   between members, and it never holds a key.
 - Each device rebuilds the transaction from what the screen shows and signs only

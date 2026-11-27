@@ -1,5 +1,5 @@
 // The vessel: a glazed ceramic piggy-bank pot that cracks, shatters into
-// shards and is repaired with gold seams.
+// shards and is mended, which leaves a fine line.
 
 import * as THREE from 'three/webgpu'
 import {
@@ -52,15 +52,16 @@ const CREAM = '#f1f0ee'
 const SAGE = '#b8b8bc'
 const INK = '#1b1b1f'
 const CLAY = '#96928d'
-const GOLD = '#e0ad3e'
+// The line a mended break leaves: a dark hairline, as on glued ceramic.
+const MEND = '#4d4a47'
 
-/** Most gold seams a pot can show, and the share of crack lines they may cover. */
+/** Most mend lines a pot can show, and the share of crack lines they may cover. */
 const MAX_SEAMS = 24
-const MAX_GOLD_SHARE = 0.7
+const MAX_MEND_SHARE = 0.7
 const NO_SEAM = 999
 
 const CRACK_HALF_WIDTH = 0.0034
-const GOLD_HALF_WIDTH = 0.0105
+const MEND_HALF_WIDTH = 0.0036
 /** Seconds for cracks to grow or fade to a new level. */
 const CRACK_SECONDS = 0.65
 /** Seconds the fresh seams take to cool after the pot is whole again. */
@@ -206,7 +207,7 @@ function pieceGeometry(pieces: Piece[], origin: THREE.Vector3): THREE.BufferGeom
 type Tint = ReturnType<typeof colorUniform>
 const colorUniform = (value: string) => uniform(new THREE.Color(value))
 
-function glazeMaterial(molten: Uniform, body: Tint, band: Tint): THREE.MeshPhysicalNodeMaterial {
+function glazeMaterial(body: Tint, band: Tint): THREE.MeshPhysicalNodeMaterial {
   const rest = attribute('aRest', 'vec3')
   const kind = attribute('aKind', 'float')
   const y = rest.y
@@ -246,8 +247,7 @@ function glazeMaterial(molten: Uniform, body: Tint, band: Tint): THREE.MeshPhysi
   material.metalnessNode = float(0)
   material.clearcoatNode = raw.oneMinus()
   material.clearcoatRoughnessNode = float(0.07)
-  // Broken faces glow with molten gold while the pot is repaired.
-  material.emissiveNode = vec3(1.0, 0.42, 0.07).mul(raw.mul(molten).mul(0.4))
+
   return material
 }
 
@@ -266,9 +266,9 @@ function crackMaterial(level: Uniform): THREE.MeshBasicNodeMaterial {
   return material
 }
 
-// Gold seams. `progress` runs 0 to 1 while shards fly home and on to 2 while
+// Mend lines. `progress` runs 0 to 1 while shards fly home and on to 2 while
 // the seams cool; `repairs` old seams always show; seam `fresh` is the new one.
-function goldMaterial(
+function mendMaterial(
   progress: Uniform,
   repairs: Uniform,
   fresh: Uniform,
@@ -280,15 +280,13 @@ function goldMaterial(
   const closed = smoothstep(arrive, arrive.add(0.04), progress)
   const fading = smoothstep(1.1, 1.85, progress).oneMinus()
   const shown = max(old, closed.mul(max(isFresh, fading.mul(0.8))))
-  const heat = closed.mul(smoothstep(arrive.add(0.1), arrive.add(0.85), progress).oneMinus())
 
   const material = new THREE.MeshStandardNodeMaterial()
-  material.colorNode = color(GOLD)
-  material.metalnessNode = float(1)
-  material.roughnessNode = float(0.3)
-  material.emissiveNode = mix(color(GOLD).mul(0.4), vec3(1.0, 0.5, 0.1).mul(2.2), heat)
+  material.colorNode = color(MEND)
+  material.metalnessNode = float(0)
+  material.roughnessNode = float(0.85)
   material.positionNode = positionLocal.add(
-    attribute('aSide', 'vec3').mul(shown.mul(heat.mul(0.5).add(1)).mul(GOLD_HALF_WIDTH)),
+    attribute('aSide', 'vec3').mul(shown.mul(MEND_HALF_WIDTH)),
   )
   material.polygonOffset = true
   material.polygonOffsetFactor = -3
@@ -312,7 +310,6 @@ export const createVessel: CreateVessel = async (ctx) => {
   group.add(body)
   ctx.scene.add(group)
 
-  const molten = floatUniform(0)
   const crackLevel = floatUniform(0)
   const progress = floatUniform(10)
   const repairs = floatUniform(0)
@@ -322,9 +319,9 @@ export const createVessel: CreateVessel = async (ctx) => {
   const tintFrom = { body: new THREE.Color(CREAM), band: new THREE.Color(SAGE) }
   const tintTo = { body: new THREE.Color(CREAM), band: new THREE.Color(SAGE) }
   let tintTime = TINT_SECONDS
-  const glaze = glazeMaterial(molten, bodyTint, bandTint)
+  const glaze = glazeMaterial(bodyTint, bandTint)
   const cracksMat = crackMaterial(crackLevel)
-  const gold = goldMaterial(progress, repairs, fresh)
+  const mend = mendMaterial(progress, repairs, fresh)
 
   // The crack network: nodes, links and the lines ("macros") between two shards.
   const nodeOf = new Map<number, number>()
@@ -359,7 +356,7 @@ export const createVessel: CreateVessel = async (ctx) => {
     links[ends[1]]!.push({ to: ends[0], length: len })
   }
 
-  // Choose the gold seams once: each repair adds a short path of crack lines.
+  // Choose the mend lines once: each repair adds a short path of crack lines.
   const macroCount = macroIds.size
   const nodeMacros = nodePos.map(() => [] as number[])
   macroNodes.forEach((set, m) => set.forEach((n) => nodeMacros[n]!.push(m)))
@@ -381,7 +378,7 @@ export const createVessel: CreateVessel = async (ctx) => {
   })
   const order = [...seamOf.keys()].sort((a, b) => frontness[b]! - frontness[a]!)
   for (const startAt of order) {
-    if (seamCount >= MAX_SEAMS || covered >= macroCount * MAX_GOLD_SHARE) break
+    if (seamCount >= MAX_SEAMS || covered >= macroCount * MAX_MEND_SHARE) break
     if (seamOf[startAt] !== NO_SEAM) continue
     const path = [startAt]
     const want = 2 + Math.floor(random() * 3)
@@ -417,16 +414,16 @@ export const createVessel: CreateVessel = async (ctx) => {
   whole.receiveShadow = true
   const wholeRibbon = buildRibbon(segs, allSegs, zero, nodeOf, macroOf, seamOf, arriveOf)
   const crackMesh = new THREE.Mesh(wholeRibbon.geometry, cracksMat)
-  const goldMesh = new THREE.Mesh(wholeRibbon.geometry, gold)
+  const mendMesh = new THREE.Mesh(wholeRibbon.geometry, mend)
   crackMesh.frustumCulled = false
-  goldMesh.frustumCulled = false
+  mendMesh.frustumCulled = false
   crackMesh.visible = false
-  // A crack that runs along an old gold seam shows on top of it.
+  // A crack that runs along an old mend line shows on top of it.
   crackMesh.renderOrder = 2
-  goldMesh.renderOrder = 1
-  body.add(whole, crackMesh, goldMesh)
+  mendMesh.renderOrder = 1
+  body.add(whole, crackMesh, mendMesh)
 
-  // The shards, each with the gold seams it owns.
+  // The shards, each with the mend lines it owns.
   const geometries: THREE.BufferGeometry[] = [wholeGeometry, wholeRibbon.geometry]
   const shards: Shard[] = pieces.map((piece, i) => {
     const geometry = pieceGeometry([piece], piece.centroid)
@@ -439,7 +436,7 @@ export const createVessel: CreateVessel = async (ctx) => {
     const own = allSegs.filter((s) => segs[s]!.owner === i)
     if (own.length > 0) {
       const ribbon = buildRibbon(segs, own, piece.centroid, nodeOf, macroOf, seamOf, arriveOf)
-      const seams = new THREE.Mesh(ribbon.geometry, gold)
+      const seams = new THREE.Mesh(ribbon.geometry, mend)
       seams.frustumCulled = false
       mesh.add(seams)
       geometries.push(ribbon.geometry)
@@ -612,7 +609,7 @@ export const createVessel: CreateVessel = async (ctx) => {
 
   function showWhole(on: boolean) {
     whole.visible = on
-    goldMesh.visible = on
+    mendMesh.visible = on
     crackMesh.visible = on && crackLevel.value > 0
     for (const shard of shards) shard.mesh.visible = !on
   }
@@ -625,7 +622,6 @@ export const createVessel: CreateVessel = async (ctx) => {
     repairs.value = repairCount
     fresh.value = -1
     progress.value = 10
-    molten.value = 0
     if (!done.whole) {
       showWhole(true)
       broken = false
@@ -651,7 +647,6 @@ export const createVessel: CreateVessel = async (ctx) => {
           .addScaledVector(lift, Math.sin(Math.PI * e) * reach)
         shard.mesh.quaternion.slerpQuaternions(from.quaternion, shard.rest.quaternion, e)
       })
-      molten.value = Math.min(1, flight.elapsed / 0.35) * (1 - smooth(0.9, 1, p))
       progress.value = p
       if (p >= 1) {
         for (const shard of shards) {
@@ -782,7 +777,7 @@ export const createVessel: CreateVessel = async (ctx) => {
       for (const geometry of geometries) geometry.dispose()
       dustGeometry.dispose()
       dust.dispose()
-      for (const material of [glaze, cracksMat, gold, dustMaterial]) material.dispose()
+      for (const material of [glaze, cracksMat, mend, dustMaterial]) material.dispose()
     },
   }
   return vessel

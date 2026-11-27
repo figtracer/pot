@@ -30,7 +30,7 @@ export interface Stage {
    * panels can sit beside it. Eased, and safe to call on every resize.
    */
   offset(x: number, y: number): void
-  /** A short pulse of light at a point, such as a hit or a gold seam closing. */
+  /** A short pulse of light at a point, such as a hit or a break closing. */
   flash(at: THREE.Vector3, color: THREE.ColorRepresentation, strength: number): void
   /** The world point under a pointer event on the canvas, on the pot's bounds, or null. */
   pick(event: PointerEvent): THREE.Vector3 | null
@@ -75,13 +75,13 @@ export interface Vessel {
   shatter(): Shard[]
   /**
    * Repairs the pot. The caller must have removed the shards from physics.
-   * Shards fly back to rest over `seconds`, the seams close with molten gold,
-   * and the whole pot returns with one more gold seam than before (kintsugi).
+   * Shards fly back to rest over `seconds`, the breaks close,
+   * and the whole pot returns with one more fine mend line than before.
    */
   reassemble(seconds: number): Promise<void>
   /** Sets the glaze: `body` for the pot, `band` for the dipped foot and the lining. Eased. */
   setColor(body: THREE.ColorRepresentation, band: THREE.ColorRepresentation): void
-  /** How many repairs the pot shows as gold seams. Set once at load for an old pot. */
+  /** How many repairs the pot shows as mend lines. Set once at load for an old pot. */
   setRepairs(count: number): void
   readonly broken: boolean
   update(dt: number, now: number): void
