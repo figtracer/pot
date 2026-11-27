@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
 import { currencies, currencyOf, type Glaze } from '../../shared/money'
-import type { ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
+import type { Bounty, ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
 import { api, dollars, explorer, known, remember, short, usd } from './api'
 import {
   asMember,
@@ -341,12 +341,18 @@ function Open({ pot, busy, run, say, go }: Props) {
   const voters = mine.filter((k) => k.status === 'active')
   const proposer = voters.find((k) => k.self) ?? voters[0]
 
-  const [sheet, setSheet] = useState<'pay' | 'add' | 'members' | 'join' | null>(null)
+  const [sheet, setSheet] = useState<
+    'pay' | 'add' | 'members' | 'join' | 'bounty' | 'claim' | null
+  >(null)
   const [amount, setAmount] = useState('')
   const [to, setTo] = useState('')
   const [memo, setMemo] = useState('')
   const [token, setToken] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  // The forms of a bounty pot: a new bounty, and a claim on one.
+  const [task, setTask] = useState({ title: '', link: '' })
+  const [claiming, setClaiming] = useState<Bounty | null>(null)
+  const [answer, setAnswer] = useState({ name: self()?.name ?? '', address: '', link: '' })
 
   const open = useMemo(
     () =>
@@ -415,6 +421,31 @@ function Open({ pot, busy, run, say, go }: Props) {
   const paint = (color: Glaze) =>
     run('Repainting…', () => api(`/pots/${pot.id}/color`, { color, by: proposer!.address }))
 
+  const isBounty = pot.kind === 'bounty'
+  const board = pot.bounties.filter((b) => b.status === 'open' || b.status === 'paying')
+
+  const post = () =>
+    run('Posting…', async () => {
+      const next = await api(`/pots/${pot.id}/bounties`, {
+        ...task,
+        amount,
+        token: paying.token,
+        by: proposer!.address,
+      })
+      setSheet(null)
+      setTask({ title: '', link: '' })
+      setAmount('')
+      return next
+    })
+
+  const claim = () =>
+    run('Sending your claim…', async () => {
+      const next = await api(`/bounties/${claiming!.id}/claims`, answer)
+      setSheet(null)
+      say('Claim sent. The maintainers will see it.')
+      return next
+    })
+
   const title = (p: Proposal) => {
     if (p.kind !== 'pay') return (p.detail as ConfigDetail).summary
     const detail = p.detail as PayDetail
@@ -464,7 +495,9 @@ function Open({ pot, busy, run, say, go }: Props) {
   }, [pot.id])
 
   const empty = pot.balance === '0'
-  const subtitle = `${rule(pot)} must approve · ${active.length} ${active.length === 1 ? 'member' : 'members'}`
+  const subtitle = isBounty
+    ? `Bounties · ${rule(pot)} maintainers approve each payout`
+    : `${rule(pot)} must approve · ${active.length} ${active.length === 1 ? 'member' : 'members'}`
 
   return (
     <Page onHome={() => go('/')} color={pot.color}>
@@ -492,7 +525,11 @@ function Open({ pot, busy, run, say, go }: Props) {
       {proposer ? (
         <div className="actions">
           <Action sign="add" label="Add money" onClick={() => setSheet('add')} />
-          <Action sign="pay" label="Pay" disabled={empty} onClick={() => setSheet('pay')} />
+          {isBounty ? (
+            <Action sign="bounty" label="Post bounty" onClick={() => setSheet('bounty')} />
+          ) : (
+            <Action sign="pay" label="Pay" disabled={empty} onClick={() => setSheet('pay')} />
+          )}
           <Action
             sign="invite"
             label="Invite"
@@ -506,6 +543,19 @@ function Open({ pot, busy, run, say, go }: Props) {
         </div>
       ) : mine.length ? (
         <p className="note">You asked to join. The members have to let you in.</p>
+      ) : isBounty ? (
+        <>
+          <p className="note">
+            This pot pays for work. Claim a bounty below with a link to what you did, and the
+            maintainers approve the payout.
+          </p>
+          <div className="pair">
+            <Button onClick={() => setSheet('add')}>Fund this pot</Button>
+            <Button disabled={Boolean(busy)} onClick={() => setSheet('join')}>
+              Join the pot
+            </Button>
+          </div>
+        </>
       ) : (
         <Button tone="go" disabled={Boolean(busy)} onClick={() => setSheet('join')}>
           Ask to join this pot
@@ -522,14 +572,40 @@ function Open({ pot, busy, run, say, go }: Props) {
                 </button>
               ) : null}
             </Step>
-            <Step n={2} done={pot.proposals.length > 0} title="Ask the group to pay someone">
-              {!empty && !pot.proposals.length ? (
-                <button className="chip chip-go" onClick={() => setSheet('pay')}>
-                  Pay someone
-                </button>
-              ) : null}
-            </Step>
-            <Step n={3} done={false} title={`Get ${rule(pot)} to approve`}>
+            {isBounty ? (
+              <>
+                <Step n={2} done={pot.bounties.length > 0} title="Post a bounty">
+                  {!pot.bounties.length ? (
+                    <button className="chip chip-go" onClick={() => setSheet('bounty')}>
+                      Post a bounty
+                    </button>
+                  ) : null}
+                </Step>
+                <Step
+                  n={3}
+                  done={pot.bounties.some((b) => b.claims.length > 0)}
+                  title="Share this page so people can claim it"
+                >
+                  {pot.bounties.length ? (
+                    <button
+                      className="chip"
+                      onClick={() => copy(location.href, say, 'Link to this pot')}
+                    >
+                      Copy link
+                    </button>
+                  ) : null}
+                </Step>
+              </>
+            ) : (
+              <Step n={2} done={pot.proposals.length > 0} title="Ask the group to pay someone">
+                {!empty && !pot.proposals.length ? (
+                  <button className="chip chip-go" onClick={() => setSheet('pay')}>
+                    Pay someone
+                  </button>
+                ) : null}
+              </Step>
+            )}
+            <Step n={isBounty ? 4 : 3} done={false} title={`Get ${rule(pot)} to approve`}>
               {open.length ? (
                 <p>
                   Press Approve below, or knock on the pot.
@@ -538,6 +614,91 @@ function Open({ pot, busy, run, say, go }: Props) {
               ) : null}
             </Step>
           </ol>
+        </Section>
+      ) : null}
+
+      {isBounty ? (
+        <Section title="Bounties" count={board.length}>
+          {board.length ? (
+            <ul className="requests">
+              {board.map((b) => (
+                <li key={b.id} className="request">
+                  <p className="request-title">
+                    {b.title}
+                    {b.link ? (
+                      <a className="out" href={b.link} target="_blank" rel="noreferrer">
+                        ↗
+                      </a>
+                    ) : null}
+                  </p>
+                  <p className="request-meta">
+                    ${usd(String(Math.round(Number(b.amount) * 1e6)))} {currencyOf(b.token).symbol}{' '}
+                    · posted by {who(b.by) ?? short(b.by)} · {ago(b.createdAt)}
+                  </p>
+                  {b.claims.length ? (
+                    <ul className="list claims">
+                      {b.claims.map((c) => (
+                        <li key={c.id} className="item">
+                          <span className="item-main">
+                            {c.name}
+                            <em>{short(c.address)}</em>
+                          </span>
+                          <a className="item-side" href={c.link} target="_blank" rel="noreferrer">
+                            work ↗
+                          </a>
+                          {b.claimId === c.id ? (
+                            <span className="item-side">paying</span>
+                          ) : proposer && b.status === 'open' ? (
+                            <button
+                              className="chip chip-go"
+                              disabled={Boolean(busy)}
+                              onClick={() => propose({ kind: 'pay', bounty: b.id, claim: c.id })}
+                            >
+                              Pay
+                            </button>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="request-wait">No claims yet.</p>
+                  )}
+                  <div className="request-acts">
+                    {b.status === 'paying' ? (
+                      <span className="request-wait">The payout waits for approval below.</span>
+                    ) : !proposer ? (
+                      <button
+                        className="chip chip-go"
+                        onClick={() => {
+                          setClaiming(b)
+                          setSheet('claim')
+                        }}
+                      >
+                        Claim this bounty
+                      </button>
+                    ) : null}
+                    {proposer && b.status === 'open' ? (
+                      <button
+                        className="quiet"
+                        disabled={Boolean(busy)}
+                        onClick={() =>
+                          run('Closing…', () =>
+                            api(`/bounties/${b.id}/close`, { by: proposer.address }),
+                          )
+                        }
+                      >
+                        close
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="fine">
+              {proposer ? 'No open bounties. Post one.' : 'No open bounties right now.'}
+            </p>
+          )}
         </Section>
       ) : null}
 
@@ -606,6 +767,9 @@ function Open({ pot, busy, run, say, go }: Props) {
                 <span className="item-main">
                   {title(p)}
                   <em>
+                    {p.kind === 'pay' && (p.detail as PayDetail).memo
+                      ? `${(p.detail as PayDetail).memo} · `
+                      : ''}
                     {p.status === 'sent'
                       ? `sent · ${ago(p.createdAt)}`
                       : p.status === 'void'
@@ -710,6 +874,105 @@ function Open({ pot, busy, run, say, go }: Props) {
           <p className="fine">Nothing moves until {rule(pot)} approve.</p>
           <Button tone="go" disabled={!ready || Boolean(busy)} onClick={pay}>
             {busy ?? 'Ask the group'}
+          </Button>
+        </Sheet>
+      ) : null}
+
+      {sheet === 'bounty' ? (
+        <Sheet title="Post a bounty" onClose={() => setSheet(null)}>
+          <Field
+            label="Task"
+            autoFocus
+            value={task.title}
+            maxLength={80}
+            placeholder="Fix the flaky fork test"
+            onChange={(e) => setTask({ ...task, title: e.target.value })}
+          />
+          <Field
+            label="Link"
+            value={task.link}
+            placeholder="the issue, https://… (optional)"
+            spellCheck={false}
+            onChange={(e) => setTask({ ...task, link: e.target.value.trim() })}
+          />
+          <label className="amount">
+            <span>$</span>
+            <input
+              inputMode="decimal"
+              value={amount}
+              placeholder="0"
+              onChange={(e) => setAmount(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))}
+            />
+          </label>
+          {pot.balances.length > 1 ? (
+            <div className="picks">
+              {pot.balances.map((b) => (
+                <button
+                  key={b.token}
+                  data-on={same(b.token, paying.token)}
+                  onClick={() => setToken(b.token)}
+                >
+                  <i style={{ background: currencyOf(b.token).color }} />
+                  {currencyOf(b.token).symbol}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <p className="fine">
+            Posting moves no money. A payout still needs {rule(pot)} to approve.
+          </p>
+          <Button
+            tone="go"
+            disabled={!task.title.trim() || !(Number(amount) > 0) || Boolean(busy)}
+            onClick={post}
+          >
+            {busy ?? 'Post the bounty'}
+          </Button>
+        </Sheet>
+      ) : null}
+
+      {sheet === 'claim' && claiming ? (
+        <Sheet title="Claim this bounty" onClose={() => setSheet(null)}>
+          <p className="fine">
+            {claiming.title}, for ${usd(String(Math.round(Number(claiming.amount) * 1e6)))}{' '}
+            {currencyOf(claiming.token).symbol}.
+          </p>
+          <Field
+            label="You"
+            autoFocus
+            value={answer.name}
+            maxLength={24}
+            placeholder="your name"
+            onChange={(e) => setAnswer({ ...answer, name: e.target.value })}
+          />
+          <Field
+            label="Work"
+            value={answer.link}
+            placeholder="your pull request, https://…"
+            spellCheck={false}
+            onChange={(e) => setAnswer({ ...answer, link: e.target.value.trim() })}
+          />
+          <Field
+            label="Pay"
+            value={answer.address}
+            placeholder="your Tempo address, 0x…"
+            spellCheck={false}
+            onChange={(e) => setAnswer({ ...answer, address: e.target.value.trim() })}
+          />
+          <p className="fine">
+            The maintainers see your claim and decide. If they approve, the pot pays this address.
+          </p>
+          <Button
+            tone="go"
+            disabled={
+              !answer.name.trim() ||
+              !isAddress(answer.address) ||
+              !answer.link.startsWith('http') ||
+              Boolean(busy)
+            }
+            onClick={claim}
+          >
+            {busy ?? 'Send the claim'}
           </Button>
         </Sheet>
       ) : null}

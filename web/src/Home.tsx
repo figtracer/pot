@@ -14,6 +14,7 @@ export function Home({ go, say }: Shell) {
   const [pot, setPot] = useState('')
   const [name, setName] = useState(me?.name ?? '')
   const [color, setColor] = useState<Glaze>('cream')
+  const [kind, setKind] = useState<'group' | 'bounty'>('group')
   const [busy, setBusy] = useState<string | null>(null)
   const [browserKey, setBrowserKey] = useState(!passkeysWork())
   const [opening, setOpening] = useState(false)
@@ -57,6 +58,7 @@ export function Home({ go, say }: Shell) {
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
         name: title,
         color,
+        kind,
         member: asMember(key),
       })
       remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
@@ -176,6 +178,23 @@ export function Home({ go, say }: Shell) {
               onChange={(e) => setName(e.target.value)}
             />
           )}
+          <div className="labelled">
+            <span>For</span>
+            <div className="picks picks-left">
+              <button data-on={kind === 'group'} onClick={() => setKind('group')}>
+                Friends
+              </button>
+              <button data-on={kind === 'bounty'} onClick={() => setKind('bounty')}>
+                Bounties
+              </button>
+            </div>
+          </div>
+          {kind === 'bounty' ? (
+            <p className="fine">
+              A bounty pot pays for work. Its members post bounties, anyone with the link can claim
+              one, and the members approve each payout.
+            </p>
+          ) : null}
           <div className="labelled">
             <span>Colour</span>
             <Swatches value={color} onPick={setColor} />

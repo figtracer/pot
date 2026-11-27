@@ -27,6 +27,8 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - Approval is Face ID or Touch ID. Any 3 of 5 friends, or any rule that weights
   and a threshold can express.
 - A pot holds several currencies at once, and each payment picks one.
+- A pot can be a bounty board. Its members post bounties, anyone with the link
+  claims one with a link to their work, and the members approve the payout.
 - You can have many pots. Each has its own colour, which every member sees.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is repaired with
@@ -58,8 +60,8 @@ bun run build && bun run start   # one Bun process with a SQLite file, port 8787
 bun run deploy                   # Cloudflare Workers, store in a Durable Object
 ```
 
-`bun test` drives the server through a pot's whole life on testnet: a payment,
-a new member and a removed one.
+`bun test` drives the server through a pot's whole life on testnet: payments in
+two currencies, a new member, a removed one, and a bounty from post to payout.
 
 ## How it works
 

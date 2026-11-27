@@ -167,3 +167,57 @@ test('a pot pays, gains a member and loses one', async () => {
   })
   await expect(approve(pot, ana)).rejects.toThrow('Only members can approve.')
 }, 120_000)
+
+test('a bounty pot pays the claim its members approve', async () => {
+  const [ana, bruno, dev] = ['Ana', 'Bruno', 'Dev'].map(person) as [
+    ReturnType<typeof person>,
+    ReturnType<typeof person>,
+    ReturnType<typeof person>,
+  ]
+  const beta = '0x20c0000000000000000000000000000000000002'
+
+  const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
+    name: 'foundry bounties',
+    kind: 'bounty',
+    member: ana.member,
+  })
+  await call(`/pots/${id}/members`, bruno.member)
+  let pot = await call(`/pots/${id}/seal`, { threshold: 2, creatorToken })
+  expect(pot.kind).toBe('bounty')
+  pot = await call(`/pots/${id}/fund`, {})
+
+  // Only a member can post a bounty.
+  const bounty = { title: 'Fix the flaky fork test', link: '', amount: '25', token: beta }
+  await expect(call(`/pots/${id}/bounties`, { ...bounty, by: dev.address })).rejects.toThrow()
+  pot = await call(`/pots/${id}/bounties`, { ...bounty, by: ana.address })
+  const posted = pot.bounties[0]!
+  expect(posted.status).toBe('open')
+
+  // Anyone can claim it, with a real link to the work.
+  const claim = { name: 'Dev', address: dev.address, link: 'https://github.com/x/y/pull/1' }
+  await expect(
+    call(`/bounties/${posted.id}/claims`, { ...claim, link: 'javascript:alert(1)' }),
+  ).rejects.toThrow()
+  pot = await call(`/bounties/${posted.id}/claims`, claim)
+  const claimed = pot.bounties[0]!.claims[0]!
+  expect(claimed.name).toBe('Dev')
+
+  // A cancelled payout opens the bounty again.
+  const payout = { kind: 'pay', by: ana.address, bounty: posted.id, claim: claimed.id }
+  pot = await call(`/pots/${id}/proposals`, payout)
+  expect(pot.bounties[0]!.status).toBe('paying')
+  pot = await call(`/proposals/${pot.proposals[0]!.id}/cancel`, { by: ana.address })
+  expect(pot.bounties[0]!.status).toBe('open')
+
+  // The members approve the payout, and the claimant is paid in the bounty's currency.
+  pot = await call(`/pots/${id}/proposals`, payout)
+  pot = await approve(pot, ana)
+  pot = await approve(pot, bruno)
+  expect(pot.bounties[0]!.status).toBe('paid')
+  expect(pot.bounties[0]!.txHash).toMatch(/^0x/)
+  const paid = await client.token.getBalance({ account: dev.address, token: beta })
+  expect(paid.amount).toBe(25_000_000n)
+
+  // A paid bounty takes no more claims.
+  await expect(call(`/bounties/${posted.id}/claims`, claim)).rejects.toThrow()
+}, 120_000)

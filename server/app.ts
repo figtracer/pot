@@ -10,6 +10,8 @@ import { isAddress, isAddressEqual } from 'viem'
 import { currencies, isGlaze } from '../shared/money'
 import type {
   Address,
+  Bounty,
+  Claim,
   ConfigDetail,
   Member,
   NewMember,
@@ -31,7 +33,8 @@ export const schema = `
   CREATE TABLE IF NOT EXISTS pots (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, demo INTEGER NOT NULL,
     creator_token TEXT NOT NULL, address TEXT, config TEXT, threshold INTEGER NOT NULL,
-    created_at INTEGER NOT NULL, color TEXT NOT NULL DEFAULT 'cream'
+    created_at INTEGER NOT NULL, color TEXT NOT NULL DEFAULT 'cream',
+    kind TEXT NOT NULL DEFAULT 'group'
   );
   CREATE TABLE IF NOT EXISTS members (
     pot_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, weight INTEGER NOT NULL,
@@ -44,6 +47,15 @@ export const schema = `
     id TEXT PRIMARY KEY, pot_id TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
     wire TEXT NOT NULL, status TEXT NOT NULL, by TEXT NOT NULL, tx_hash TEXT, error TEXT,
     created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS bounties (
+    id TEXT PRIMARY KEY, pot_id TEXT NOT NULL, title TEXT NOT NULL, link TEXT NOT NULL,
+    amount TEXT NOT NULL, token TEXT NOT NULL, status TEXT NOT NULL, by TEXT NOT NULL,
+    proposal_id TEXT, claim_id TEXT, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS claims (
+    id TEXT PRIMARY KEY, bounty_id TEXT NOT NULL, name TEXT NOT NULL, address TEXT NOT NULL,
+    link TEXT NOT NULL, created_at INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS approvals (
     proposal_id TEXT NOT NULL, address TEXT NOT NULL, signature TEXT NOT NULL,
@@ -61,6 +73,7 @@ type PotRow = {
   config: string | null
   threshold: number
   color: string | null
+  kind: Pot['kind'] | null
 }
 type MemberRow = Member & { pot_id: string; credential_id: string; public_key: string }
 type ProposalRow = {
@@ -102,11 +115,16 @@ const same = (a: string, b: string) => isAddressEqual(a as Address, b as Address
 
 /** Builds the API over one store. */
 export function createApi(db: Db) {
-  // Stores made before pots had a colour gain the column here.
-  try {
-    db.run("ALTER TABLE pots ADD COLUMN color TEXT NOT NULL DEFAULT 'cream'")
-  } catch {
-    // The column is already there.
+  // Stores made before pots had a colour or a kind gain the columns here.
+  for (const column of [
+    "color TEXT NOT NULL DEFAULT 'cream'",
+    "kind TEXT NOT NULL DEFAULT 'group'",
+  ]) {
+    try {
+      db.run(`ALTER TABLE pots ADD COLUMN ${column}`)
+    } catch {
+      // The column is already there.
+    }
   }
 
   function potRow(potId: string) {
@@ -147,6 +165,89 @@ export function createApi(db: Db) {
     return value
   }
 
+  type BountyRow = {
+    id: string
+    pot_id: string
+    title: string
+    link: string
+    amount: string
+    token: Address
+    status: Bounty['status']
+    by: Address
+    proposal_id: string | null
+    claim_id: string | null
+    created_at: number
+  }
+  type ClaimRow = { id: string; name: string; address: Address; link: string; created_at: number }
+
+  /** A bounty follows its payout: paid when the proposal lands, open again if it does not. */
+  function syncBounties(potId: string) {
+    db.run(
+      "UPDATE bounties SET status = 'paid' WHERE pot_id = ? AND status = 'paying' AND proposal_id IN (SELECT id FROM proposals WHERE status = 'sent')",
+      potId,
+    )
+    db.run(
+      "UPDATE bounties SET status = 'open', proposal_id = NULL, claim_id = NULL WHERE pot_id = ? AND status = 'paying' AND proposal_id IN (SELECT id FROM proposals WHERE status IN ('void', 'failed'))",
+      potId,
+    )
+  }
+
+  function bountiesOf(potId: string): Bounty[] {
+    const rows = db.all(
+      'SELECT * FROM bounties WHERE pot_id = ? ORDER BY created_at DESC LIMIT 60',
+      potId,
+    ) as BountyRow[]
+    return rows.map((b) => ({
+      id: b.id,
+      title: b.title,
+      link: b.link,
+      amount: b.amount,
+      token: b.token,
+      status: b.status,
+      by: b.by,
+      createdAt: b.created_at,
+      claims: (
+        db.all(
+          'SELECT * FROM claims WHERE bounty_id = ? ORDER BY created_at LIMIT 30',
+          b.id,
+        ) as ClaimRow[]
+      ).map((c): Claim => ({
+        id: c.id,
+        name: c.name,
+        address: c.address,
+        link: c.link,
+        createdAt: c.created_at,
+      })),
+      claimId: b.claim_id,
+      txHash: b.proposal_id
+        ? ((
+            db.get('SELECT tx_hash FROM proposals WHERE id = ?', b.proposal_id) as {
+              tx_hash: string | null
+            } | null
+          )?.tx_hash ?? null)
+        : null,
+    }))
+  }
+
+  /** An http or https address, or an empty string when none is needed. */
+  function link(value: unknown, required: boolean) {
+    const text = typeof value === 'string' ? value.trim() : ''
+    if (!text && !required) return ''
+    try {
+      const url = new URL(text)
+      if ((url.protocol === 'https:' || url.protocol === 'http:') && text.length <= 300) return text
+    } catch {
+      // Falls through to the refusal.
+    }
+    throw new Refusal('Give a link that starts with https://.')
+  }
+
+  const amountOf = (value: unknown) => {
+    if (typeof value !== 'string' || !/^\d{1,9}(\.\d{1,6})?$/.test(value) || Number(value) <= 0)
+      throw new Refusal('Enter an amount such as 12.50.')
+    return value
+  }
+
   async function view(potId: string): Promise<Pot> {
     const row = potRow(potId)
     const proposals = db.all(
@@ -154,6 +255,7 @@ export function createApi(db: Db) {
       potId,
     ) as ProposalRow[]
     const held = row.address ? await balancesOf(row.address) : null
+    syncBounties(potId)
     return {
       id: row.id,
       name: row.name,
@@ -165,8 +267,11 @@ export function createApi(db: Db) {
       balance: held ? held.reduce((sum, b) => sum + BigInt(b.amount), 0n).toString() : null,
       balances: (held ?? [])
         .filter((b) => b.amount !== '0')
-        .sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1)),
+        // Largest first; equal amounts keep the order of `currencies`.
+        .sort((a, b) => Number(BigInt(b.amount) - BigInt(a.amount))),
       color: row.color ?? 'cream',
+      kind: row.kind ?? 'group',
+      bounties: bountiesOf(potId),
       members: memberRows(potId)
         .filter((m) => m.status !== 'removed')
         .map(({ address, name, weight, status, kind }) => ({
@@ -358,13 +463,14 @@ export function createApi(db: Db) {
     const potId = id(10)
     const creatorToken = id(24)
     db.run(
-      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?)",
+      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color, kind) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?, ?)",
       potId,
       text(body.name, 32),
       body.demo ? 1 : 0,
       creatorToken,
       Date.now(),
       isGlaze(body.color) ? body.color : 'cream',
+      body.kind === 'bounty' ? 'bounty' : 'group',
     )
     addMember(potId, newMember(body.member ?? {}), 'active')
     return c.json({ id: potId, creatorToken })
@@ -457,10 +563,31 @@ export function createApi(db: Db) {
       members.find((m) => same(m.address, address))?.name ?? 'someone'
 
     let kind: Proposal['kind'] = 'config'
+    let bounty: BountyRow | null = null
+    let claimId: string | null = null
     let detail: PayDetail | ConfigDetail
     let wire: string
     try {
       if (body.kind === 'pay') {
+        if (body.bounty) {
+          // A bounty's payout takes its amount, currency and payee from the bounty and the claim.
+          bounty = db.get(
+            "SELECT * FROM bounties WHERE id = ? AND pot_id = ? AND status = 'open'",
+            body.bounty,
+            row.id,
+          ) as BountyRow | null
+          const claim = db.get(
+            'SELECT * FROM claims WHERE id = ? AND bounty_id = ?',
+            body.claim,
+            body.bounty,
+          ) as ClaimRow | null
+          if (!bounty || !claim) throw new Refusal('This bounty or claim is not open.', 404)
+          claimId = claim.id
+          body.to = claim.address
+          body.amount = bounty.amount
+          body.token = bounty.token
+          body.memo = `Bounty: ${bounty.title}`
+        }
         if (!isAddress(body.to ?? '')) throw new Refusal('The recipient address is not valid.')
         if (!/^\d{1,9}(\.\d{1,6})?$/.test(body.amount ?? '') || Number(body.amount) <= 0)
           throw new Refusal('Enter an amount such as 12.50.')
@@ -472,6 +599,7 @@ export function createApi(db: Db) {
           amount: body.amount,
           memo: String(body.memo ?? '').slice(0, 60),
           token: currency.token,
+          ...(bounty ? { bounty: bounty.id } : {}),
         }
         wire = await chain.preparePayment(row.address, saved, body.to, body.amount, currency.token)
       } else {
@@ -513,9 +641,17 @@ export function createApi(db: Db) {
       )
     }
 
+    const proposalId = id(12)
+    if (bounty)
+      db.run(
+        "UPDATE bounties SET status = 'paying', proposal_id = ?, claim_id = ? WHERE id = ?",
+        proposalId,
+        claimId,
+        bounty.id,
+      )
     db.run(
       "INSERT INTO proposals (id, pot_id, kind, detail, wire, status, by, created_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?)",
-      id(12),
+      proposalId,
       row.id,
       kind,
       JSON.stringify(detail),
@@ -564,6 +700,71 @@ export function createApi(db: Db) {
       proposal.id,
     )
     return c.json(await view(proposal.pot_id))
+  })
+
+  // Posts a bounty. It moves no money: the payout still needs the members' approval.
+  api.post('/pots/:id/bounties', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = await c.req.json()
+    if (row.status !== 'open') throw new Refusal('Close the lobby first.', 409)
+    const by = active(row.id).find((m) => same(m.address, body.by ?? '0x'))
+    if (!by) throw new Refusal('Only members can post a bounty.', 403)
+    limit(`bounty:${row.id}`, 30, 600_000)
+    const currency = currencies.find((c) => same(c.token, body.token ?? currencies[0]!.token))
+    if (!currency) throw new Refusal('The pot does not hold that currency.')
+    db.run(
+      "INSERT INTO bounties (id, pot_id, title, link, amount, token, status, by, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)",
+      id(10),
+      row.id,
+      text(body.title, 80),
+      link(body.link, false),
+      amountOf(body.amount),
+      currency.token,
+      by.address,
+      Date.now(),
+    )
+    return c.json(await view(row.id))
+  })
+
+  // Claims a bounty. Anyone with the link can, so it is limited and checked.
+  api.post('/bounties/:id/claims', async (c) => {
+    const bounty = db.get(
+      'SELECT * FROM bounties WHERE id = ?',
+      c.req.param('id'),
+    ) as BountyRow | null
+    if (!bounty) throw new Refusal('No such bounty.', 404)
+    if (bounty.status !== 'open') throw new Refusal('This bounty is not open.', 409)
+    limit(`claim:${bounty.pot_id}`, 20, 600_000)
+    const body = await c.req.json()
+    if (!isAddress(body.address ?? '')) throw new Refusal('The address to pay is not valid.')
+    const claims = db.all('SELECT address FROM claims WHERE bounty_id = ?', bounty.id) as {
+      address: string
+    }[]
+    if (claims.length >= 30) throw new Refusal('This bounty has enough claims.', 409)
+    db.run(
+      'INSERT INTO claims (id, bounty_id, name, address, link, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id(10),
+      bounty.id,
+      text(body.name, 24),
+      body.address,
+      link(body.link, true),
+      Date.now(),
+    )
+    return c.json(await view(bounty.pot_id))
+  })
+
+  // Closes a bounty that will not be paid.
+  api.post('/bounties/:id/close', async (c) => {
+    const bounty = db.get(
+      'SELECT * FROM bounties WHERE id = ?',
+      c.req.param('id'),
+    ) as BountyRow | null
+    if (!bounty) throw new Refusal('No such bounty.', 404)
+    const body = await c.req.json()
+    if (!active(bounty.pot_id).some((m) => same(m.address, body.by ?? '0x')))
+      throw new Refusal('Only members can close a bounty.', 403)
+    db.run("UPDATE bounties SET status = 'closed' WHERE id = ? AND status = 'open'", bounty.id)
+    return c.json(await view(bounty.pot_id))
   })
 
   // Finds the public key and pots of a passkey, so a member can sign in on a new device.

@@ -564,6 +564,28 @@ ol {
   }
 }
 
+.out {
+  margin-left: 8px;
+  color: var(--mute);
+  text-decoration: none;
+}
+
+.out:hover {
+  color: var(--ink);
+}
+
+.claims {
+  margin: -4px 0;
+}
+
+.claims .item {
+  padding: 9px 0;
+}
+
+.claims .item:last-child {
+  border-bottom: 0;
+}
+
 /* Members: a square for each, filled when they have approved. */
 
 .crew {

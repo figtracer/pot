@@ -102,6 +102,7 @@ export function Button({ tone = 'plain', className = '', ...rest }: ButtonProps)
 
 const signs = {
   add: 'M12 5v14M5 12h14',
+  bounty: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   pay: 'M7 17 17 7M9 7h8v8',
   invite:
     'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',

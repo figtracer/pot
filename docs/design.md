@@ -101,6 +101,18 @@ pays its fee in the same one, so a pot needs no second currency to send.
 A pot's colour is one of six glazes. It is stored with the pot on the server,
 not on the chain, and any member can change it.
 
+## Bounties
+
+A pot made for bounties shows its board to anyone with the link. A member posts
+a bounty: a task, an amount and a currency. This moves no money. Anyone can
+claim it with a name, a link to their work and an address to pay. A member then
+asks the group to pay one claim, which is an ordinary payment proposal that
+carries the bounty's id, so the same approvals and the same checks apply. The
+bounty is paid when that proposal lands and opens again if it is cancelled.
+
+Not built: holding back the money of open bounties, yield on idle money
+(Tempo's Earn vaults may serve), and collateral from the person who claims.
+
 ## Open questions
 
 - Members learn of a proposal from a link in their chat. Web push is not planned
