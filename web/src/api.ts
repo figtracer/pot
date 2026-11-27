@@ -8,9 +8,11 @@ export async function api<T = Pot>(path: string, body?: unknown): Promise<T> {
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
-  const json = await response.json().catch(() => ({ error: 'The server did not answer.' }))
+  const json = (await response.json().catch(() => ({ error: 'The server did not answer.' }))) as {
+    error?: string
+  }
   if (!response.ok) throw new Error(json.error ?? 'The request failed.')
-  return json
+  return json as T
 }
 
 export type Known = { id: string; name: string; creatorToken?: string }

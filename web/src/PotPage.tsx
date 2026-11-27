@@ -205,7 +205,12 @@ function Lobby({ pot, busy, run, say }: Props) {
 
         <div className="locks">
           {pot.members.map((m) => (
-            <Lock key={m.address} name={m.name} on tag={(weights[m.address] ?? 1) > 1 ? `×${weights[m.address]}` : undefined} />
+            <Lock
+              key={m.address}
+              name={m.name}
+              on
+              tag={(weights[m.address] ?? 1) > 1 ? `×${weights[m.address]}` : undefined}
+            />
           ))}
           <Lock name="next" on={false} />
         </div>
@@ -271,8 +276,8 @@ function Lobby({ pot, busy, run, say }: Props) {
         </p>
         {creatorToken ? (
           <p className="fine fine-tray">
-            Tap a member's count to make their approval worth more. With you at ×2 and two others
-            at ×1, a rule of 2 lets you act alone and lets them act together.
+            Tap a member's count to make their approval worth more. With you at ×2 and two others at
+            ×1, a rule of 2 lets you act alone and lets them act together.
           </p>
         ) : null}
       </Tray>
@@ -297,7 +302,8 @@ function Open({ pot, busy, run, say }: Props) {
   const [browserKey, setBrowserKey] = useState(!passkeysWork())
 
   const open = useMemo(
-    () => pot.proposals.filter((p) => p.status === 'open').sort((a, b) => a.createdAt - b.createdAt),
+    () =>
+      pot.proposals.filter((p) => p.status === 'open').sort((a, b) => a.createdAt - b.createdAt),
     [pot.proposals],
   )
   // Keep a proposal on the pot's face for a moment after it lands, so the
@@ -432,7 +438,11 @@ function Open({ pot, busy, run, say }: Props) {
               </label>
               <div className="picks">
                 {active.map((m) => (
-                  <button key={m.address} data-on={same(m.address, to)} onClick={() => setTo(m.address)}>
+                  <button
+                    key={m.address}
+                    data-on={same(m.address, to)}
+                    onClick={() => setTo(m.address)}
+                  >
                     {m.name}
                   </button>
                 ))}
@@ -522,7 +532,9 @@ function Open({ pot, busy, run, say }: Props) {
             {pot.proposals.length ? (
               <ul className="tickets">
                 {pot.proposals.map((p) => {
-                  const mineLeft = voters.filter((k) => !p.approvals.some((a) => same(a, k.address)))
+                  const mineLeft = voters.filter(
+                    (k) => !p.approvals.some((a) => same(a, k.address)),
+                  )
                   return (
                     <li
                       key={p.id}
@@ -582,14 +594,20 @@ function Open({ pot, busy, run, say }: Props) {
                           <>
                             <span className="stamp">SENT</span>
                             {p.txHash ? (
-                              <a href={`${explorer}/tx/${p.txHash}`} target="_blank" rel="noreferrer">
+                              <a
+                                href={`${explorer}/tx/${p.txHash}`}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
                                 receipt ↗
                               </a>
                             ) : null}
                           </>
                         ) : (
                           <>
-                            <span className="stamp stamp-off">{p.status === 'void' ? 'VOID' : 'FAILED'}</span>
+                            <span className="stamp stamp-off">
+                              {p.status === 'void' ? 'VOID' : 'FAILED'}
+                            </span>
                             <span className="ticket-error">{p.error}</span>
                           </>
                         )}

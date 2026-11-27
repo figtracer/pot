@@ -17,8 +17,7 @@ Pot is shared money for a group of people, built on Tempo
 Each member joins with a passkey, and a payment runs only when enough members
 approve it. No seed phrase, no hardware wallet and no contract.
 
-> Pot is a prototype and runs on Tempo testnet only, with play money. It is not
-> deployed anywhere yet.
+> Pot is a prototype and runs on Tempo testnet only, with play money.
 
 ## Highlights
 
@@ -46,11 +45,11 @@ Open <http://localhost:5173> and press **TRY IT ALONE**. The pot fills with test
 dollars from the faucet. Type an amount, pick who gets paid, press **PROPOSE**,
 then tap a friend's lock to turn their key.
 
-To run it as one process, as a host would:
+To host it, pick one:
 
 ```sh
-bun run build
-bun run start   # serves the app and the API on port 8787
+bun run build && bun run start   # one Bun process with a SQLite file, port 8787
+bun run deploy                   # Cloudflare Workers, store in a Durable Object
 ```
 
 `bun test` drives the server through a pot's whole life on testnet: a payment,
@@ -97,6 +96,7 @@ the server. Before that, the saved configuration is the only record. See
 | Path | |
 | --- | :---: |
 | Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
+| The same flow on the Workers build, run locally with `wrangler dev` | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
 | Two people on two devices at the same time | No |

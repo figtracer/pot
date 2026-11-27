@@ -872,8 +872,8 @@ button.row:hover {
   /* A torn edge, as on a paper receipt. */
   --tooth: 7px;
   mask:
-    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51%
-      repeat-x,
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth)
+      51% repeat-x,
     linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat;
   padding-bottom: 14px;
 }

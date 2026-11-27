@@ -80,7 +80,12 @@ export async function findPasskey() {
   const credential = await WebAuthnP256.getCredential({
     async getPublicKey(raw) {
       const response = await fetch(`/api/credentials/${encodeURIComponent(raw.id)}`)
-      const json = await response.json()
+      const json = (await response.json()) as {
+        error?: string
+        publicKey: `0x${string}`
+        name: string
+        pots: { id: string; name: string }[]
+      }
       if (!response.ok) throw new Error(json.error)
       found = json
       return json.publicKey
@@ -104,7 +109,10 @@ function signer(key: Key) {
       origin: location.origin,
       rpId: location.hostname,
     })
-  return Account.fromWebAuthnP256({ id: key.credentialId, publicKey: key.publicKey as `0x${string}` })
+  return Account.fromWebAuthnP256({
+    id: key.credentialId,
+    publicKey: key.publicKey as `0x${string}`,
+  })
 }
 
 export const asMember = ({ name, address, credentialId, publicKey, kind }: Key): NewMember => ({
@@ -128,7 +136,11 @@ export function held(pot: Pot) {
  * Rebuilds the call that the proposal claims to make and compares it with the
  * request the server prepared. A device signs only what it can rebuild.
  */
-function matches(pot: Pot, proposal: Proposal, request: { calls?: { to: Address; data: string }[] }) {
+function matches(
+  pot: Pot,
+  proposal: Proposal,
+  request: { calls?: { to: Address; data: string }[] },
+) {
   const [call, ...extra] = request.calls ?? []
   if (!call || extra.length) return false
   const expected =

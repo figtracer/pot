@@ -34,7 +34,9 @@ function App() {
   const say = useCallback((message: unknown) => {
     const text = message instanceof Error ? message.message : String(message)
     // A cancelled passkey prompt is not an error worth reading.
-    setToast(/not allowed|abort|cancel/i.test(text) ? 'Passkey prompt closed. Nothing was signed.' : text)
+    setToast(
+      /not allowed|abort|cancel/i.test(text) ? 'Passkey prompt closed. Nothing was signed.' : text,
+    )
   }, [])
 
   const shell = { go, say }

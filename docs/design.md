@@ -45,15 +45,17 @@ stay the same.
 
 ## Layout
 
-- `server/` is the mailbox: `index.ts` holds the API and the SQLite store,
-  `chain.ts` holds every call to Tempo.
+- `server/` is the mailbox: `app.ts` holds the API, `chain.ts` every call to
+  Tempo. `index.ts` runs it on Bun with a SQLite file, and `worker.ts` runs it
+  on Cloudflare Workers with the store in one Durable Object.
 - `web/` is the client: `keys.ts` holds the keys and everything that signs,
   `PotPage.tsx` the lobby and the pot, `ui.tsx` the device's parts.
 - `shared/` holds the types and the bigint-safe JSON that both sides use.
 - `test/flow.test.ts` drives the server on testnet with headless keys.
 
-Bun, Hono and SQLite run the server. React and Vite with Viem's Tempo module run
-the client. In production one Bun process serves both.
+Hono and SQLite run the server. React and Vite with Viem's Tempo module run the
+client. `POT_URL=http://localhost:8787 bun test` runs the flow test against a
+server that is already up, such as `wrangler dev`.
 
 ## Keys
 
@@ -72,8 +74,8 @@ for real money.
 3. **Members.** Done: ask to join, add, remove, change the threshold, and weights
    set in the lobby. Not done: change a weight after the lobby closes.
 4. **Real devices.** Test passkeys on phones and laptops, and two people at once.
-5. **Hosting.** Pick the domain first, as passkeys are bound to it. Add a fee
-   payer so a pot can send before it holds a fee balance.
+5. **Hosting.** The domain is `pot.figtracer.com`, and passkeys are bound to it.
+   Not done: a fee payer, so a pot can send before it holds a fee balance.
 6. **Budgets.** A pot grants an access key with a spending limit and a period,
    so an agent or a service spends within what the group approved.
 7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,

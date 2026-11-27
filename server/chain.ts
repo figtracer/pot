@@ -72,7 +72,12 @@ export function updated(saved: SavedConfig, next: { owners: Owner[]; threshold: 
 }
 
 /** Submits a prepared request with the approvals that the threshold needs. */
-export async function submit(address: Address, saved: SavedConfig, wire: string, signatures: string[]) {
+export async function submit(
+  address: Address,
+  saved: SavedConfig,
+  wire: string,
+  signatures: string[],
+) {
   const receipt = await client.sendTransactionSync({
     ...decode(wire),
     // The account object does not survive JSON, so attach it again.
