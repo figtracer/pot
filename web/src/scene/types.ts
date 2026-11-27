@@ -137,7 +137,7 @@ export interface Coins {
   payOut(n: number, toward: THREE.Vector3, kind?: number): Promise<void>
   /**
    * Brings scattered coins back to the pot before a repair: they leave
-   * physics, hop to a tidy stack inside `cavity`, and wait. Resolves when all arrived.
+   * physics, hop to a loose pile inside `cavity`, and wait. Resolves when all arrived.
    */
   gather(): Promise<void>
   /** Returns gathered coins to physics after the pot is whole again. */

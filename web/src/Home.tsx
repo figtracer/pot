@@ -20,12 +20,12 @@ export function Home({ go, say }: Shell) {
   const [opening, setOpening] = useState(false)
   const pots = known()
 
-  // A show pot. It wears the colour picked for the next pot.
+  // A new pot: empty and unbroken. It wears the colour picked for the next pot.
   useEffect(
     () =>
       withDirector((director) => {
-        director.setBalances([1800, 400, 200, 100], true)
-        director.setRepairs(2)
+        director.setBalances(null)
+        director.setRepairs(0)
         director.setProgress(0)
       }),
     [],

@@ -273,7 +273,14 @@ type Coin = {
   age: number
   dirty: boolean
   /** A move that waits its turn; the coin stays in physics until `at`. */
-  next: { mode: 'fly' | 'hop'; at: number; to: THREE.Vector3; done: () => void } | null
+  next: {
+    mode: 'fly' | 'hop'
+    at: number
+    to: THREE.Vector3
+    // How a hopping coin lies when it lands.
+    lean?: THREE.Quaternion
+    done: () => void
+  } | null
   // The running animation.
   start: number
   duration: number
@@ -388,27 +395,27 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
     done: null,
   })
 
-  /** Slot `index` of the tidy heap: flat coins in rings, each layer turned half a step. */
-  const heapSlot = (index: number, out: THREE.Vector3) => {
-    const step = COIN_RADIUS * 2 + 0.012
+  // Coins lie as they fall: anywhere in the pot, tilted, leaning on each other.
+  // A level holds a few coins that do not overlap; levels stack loosely.
+  const PER_LEVEL = 5
+  const LEVEL_STEP = 0.085
+  const taken: THREE.Vector3[] = []
+
+  /** Slot `index` of a loose pile above `base`: a random place on its level and a random lean. */
+  const pileSlot = (index: number, base: number, out: THREE.Vector3, lean: THREE.Quaternion) => {
+    if (index % PER_LEVEL === 0) taken.length = 0
     const reach = Math.max(0, cavity.radius - COIN_RADIUS - 0.03)
-    const rings = Math.floor(reach / step)
-    const counts = [1]
-    for (let k = 1; k <= rings; k++) {
-      counts.push(Math.floor((Math.PI * 2 * ((k * reach) / rings)) / step))
+    // A few tries to keep clear of the level's other coins; a small overlap is pushed apart later.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const radius = Math.sqrt(Math.random()) * reach
+      const angle = Math.random() * Math.PI * 2
+      out.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius)
+      if (taken.every((other) => other.distanceTo(out) > COIN_RADIUS * 1.7)) break
     }
-    const perLayer = sum(counts)
-    const layer = Math.floor(index / perLayer)
-    let i = index % perLayer
-    let ring = 0
-    while (i >= counts[ring]!) i -= counts[ring++]!
-    const radius = ring === 0 ? 0 : (ring * reach) / rings
-    const angle = ((i + (layer % 2) * 0.5) / counts[ring]!) * Math.PI * 2 + ring
-    return out.set(
-      Math.cos(angle) * radius,
-      cavity.floorY + COIN_THICKNESS / 2 + 0.002 + layer * (COIN_THICKNESS + 0.003),
-      Math.sin(angle) * radius,
-    )
+    taken.push(out.clone())
+    out.y = base + Math.floor(index / PER_LEVEL) * LEVEL_STEP + Math.random() * 0.03
+    lean.setFromEuler(new THREE.Euler(rand(0.5), rand(Math.PI), rand(0.5)))
+    return out
   }
 
   /** True for a coin that still belongs to the pot. */
@@ -489,39 +496,20 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
       if (live(coin)) base = Math.max(base, coin.position.y)
     }
     base = Math.min(base, cavity.floorY + cavity.height) + 0.1
-    // One level is a ring of coins, plus one in the middle when there is room.
-    const reach = Math.max(0, cavity.radius - COIN_RADIUS - 0.04)
-    const clear = COIN_RADIUS + 0.02
-    const inner = Math.min(reach, clear * 2)
-    const onRing = inner < clear ? 0 : Math.floor(Math.PI / Math.asin(clear / inner))
-    const perLevel = onRing + (onRing === 0 || inner >= clear * 2 ? 1 : 0)
-    let turn = 0
-    let ring = inner
     for (let i = 0; i < n; i++) {
       const coin = blank(added[i]!)
       if (holding) {
-        heapSlot(first + i, coin.position)
-        coin.quaternion.setFromAxisAngle(UP, rand(Math.PI))
+        pileSlot(first + i, cavity.floorY + 0.06, coin.position, coin.quaternion)
         coin.mode = 'held'
       } else {
-        const k = i % perLevel
-        if (k === 0) {
-          turn = Math.random() * Math.PI * 2
-          ring = inner + Math.random() * (reach - inner)
-        }
-        const angle = turn + (k / Math.max(1, onRing)) * Math.PI * 2
-        const radius = k < onRing ? ring : 0
-        coin.position.set(
-          Math.cos(angle) * radius,
-          base + Math.floor(i / perLevel) * 0.1,
-          Math.sin(angle) * radius,
+        pileSlot(i, base, coin.position, coin.quaternion)
+        // A push and a spin, so no two piles come to rest the same way.
+        coin.body = physics.addCoin(
+          coin.position,
+          coin.quaternion,
+          { x: rand(0.6), y: 0, z: rand(0.6) },
+          { x: rand(6), y: rand(3), z: rand(6) },
         )
-        coin.quaternion.setFromEuler(new THREE.Euler(rand(0.35), rand(Math.PI), rand(0.35)))
-        coin.body = physics.addCoin(coin.position, coin.quaternion, undefined, {
-          x: rand(3),
-          y: rand(2),
-          z: rand(3),
-        })
       }
       coin.age = 1
       coins.push(coin)
@@ -562,7 +550,7 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
     coin.done = done
   }
 
-  const beginHop = (coin: Coin, to: THREE.Vector3, done: () => void) => {
+  const beginHop = (coin: Coin, to: THREE.Vector3, done: () => void, lean?: THREE.Quaternion) => {
     leavePhysics(coin)
     coin.done?.()
     coin.mode = 'hop'
@@ -570,7 +558,8 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
     coin.from.copy(coin.position)
     coin.fromQ.copy(coin.quaternion)
     coin.to.copy(to)
-    coin.toQ.setFromAxisAngle(UP, rand(Math.PI))
+    if (lean) coin.toQ.copy(lean)
+    else coin.toQ.setFromAxisAngle(UP, rand(Math.PI))
     const distance = Math.hypot(to.x - coin.from.x, to.z - coin.from.z)
     coin.duration = Math.min(1, 0.5 + distance * 0.11)
     // The arc must clear the rim of the pot on its way in.
@@ -712,8 +701,9 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
           if (--left === 0) finish()
         }
         pool.forEach((coin, i) => {
-          const to = heapSlot(i, new THREE.Vector3())
-          plan(coin, { mode: 'hop', at: time + i * gap, to, done })
+          const lean = new THREE.Quaternion()
+          const to = pileSlot(i, cavity.floorY + 0.06, new THREE.Vector3(), lean)
+          plan(coin, { mode: 'hop', at: time + i * gap, to, lean, done })
         })
       })
     },
@@ -776,10 +766,10 @@ export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
         coin.dirty = false
 
         if (coin.next && time >= coin.next.at && coin.mode !== 'dying') {
-          const { mode, to, done } = coin.next
+          const { mode, to, done, lean } = coin.next
           coin.next = null
           if (mode === 'fly') beginFly(coin, to, done)
-          else beginHop(coin, to, done)
+          else beginHop(coin, to, done, lean)
         }
 
         if (coin.body && physics.read(coin.body, coin.position, coin.quaternion)) moved = true
