@@ -3,15 +3,24 @@
   "type": "module",
   "private": true,
   "scripts": {
+    "dev": "bun run --watch server/index.ts & vite; wait",
+    "build": "vite build",
+    "start": "bun run server/index.ts",
+    "check": "tsc --noEmit",
     "spike": "bun run spike/approve.ts"
   },
-  "devDependencies": {
-    "@types/bun": "latest"
-  },
-  "peerDependencies": {
-    "typescript": "^5"
-  },
   "dependencies": {
+    "hono": "^4",
+    "react": "^19",
+    "react-dom": "^19",
     "viem": "^2.58.8"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@vitejs/plugin-react": "^5",
+    "typescript": "^5",
+    "vite": "^7"
   }
 }

@@ -1,0 +1,115 @@
+// Drives the server through a pot's whole life on Tempo testnet, with
+// headless passkey-type keys in place of members' devices.
+//
+// It needs the network and the testnet faucet: `bun test`.
+
+import { expect, test } from 'bun:test'
+import { Account, createClient, P256 } from 'viem/tempo'
+import { decode } from '../shared/wire'
+import type { Pot } from '../shared/types'
+
+process.env.POT_DB = ':memory:'
+const { default: server } = await import('../server/index')
+
+const token = '0x20c0000000000000000000000000000000000001'
+const client = createClient({ feeToken: token, testnet: true })
+
+async function call<T = Pot>(path: string, body?: unknown): Promise<T> {
+  const response = await server.fetch(
+    new Request(`http://pot.test/api${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+  )
+  const json = await response.json()
+  if (!response.ok) throw new Error(json.error)
+  return json
+}
+
+function person(name: string) {
+  const key = Account.fromHeadlessWebAuthn(P256.randomPrivateKey(), {
+    origin: 'http://pot.test',
+    rpId: 'pot.test',
+  })
+  const member = { name, address: key.address, credentialId: name, publicKey: key.publicKey, kind: 'local' }
+  return { key, member, address: key.address }
+}
+
+async function approve(pot: Pot, who: ReturnType<typeof person>) {
+  const proposal = pot.proposals.find((p) => p.status === 'open')!
+  const signature = await client.signTransaction({ ...decode(proposal.wire!), account: who.key })
+  return call(`/proposals/${proposal.id}/approvals`, { address: who.address, signature })
+}
+
+test(
+  'a pot pays, gains a member and loses one',
+  async () => {
+    const [ana, bruno, carla, dana] = ['Ana', 'Bruno', 'Carla', 'Dana'].map(person) as [
+      ReturnType<typeof person>,
+      ReturnType<typeof person>,
+      ReturnType<typeof person>,
+      ReturnType<typeof person>,
+    ]
+
+    const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
+      name: 'Lisbon trip',
+      member: ana.member,
+    })
+    await call(`/pots/${id}/members`, bruno.member)
+    let pot = await call(`/pots/${id}/members`, carla.member)
+    expect(pot.status).toBe('lobby')
+    expect(pot.address).toBeNull()
+
+    await expect(call(`/pots/${id}/seal`, { threshold: 2, creatorToken: 'wrong' })).rejects.toThrow()
+    pot = await call(`/pots/${id}/seal`, { threshold: 2, creatorToken })
+    expect(pot.status).toBe('open')
+    expect(pot.address).toMatch(/^0x/)
+
+    pot = await call(`/pots/${id}/fund`, {})
+    expect(BigInt(pot.balance!)).toBeGreaterThan(0n)
+
+    // A payment needs two of the three members.
+    pot = await call(`/pots/${id}/proposals`, {
+      kind: 'pay',
+      by: ana.address,
+      to: dana.address,
+      amount: '12.50',
+      memo: 'dinner',
+    })
+    pot = await approve(pot, carla)
+    expect(pot.proposals[0]!.status).toBe('open')
+    pot = await approve(pot, ana)
+    expect(pot.proposals[0]!.status).toBe('sent')
+    const paid = await client.token.getBalance({ account: dana.address, token })
+    expect(paid.amount).toBe(12_500_000n)
+
+    // Dana asks to join, and the members approve the update.
+    pot = await call(`/pots/${id}/members`, dana.member)
+    expect(pot.members.find((m) => m.name === 'Dana')!.status).toBe('pending')
+    pot = await call(`/pots/${id}/proposals`, { kind: 'add', by: bruno.address, member: dana.address })
+    pot = await approve(pot, bruno)
+    pot = await approve(pot, carla)
+    expect(pot.proposals[0]!.status).toBe('sent')
+    expect(pot.members.filter((m) => m.status === 'active')).toHaveLength(4)
+
+    // The new member can approve at the new version, and the address is the same.
+    const address = pot.address
+    pot = await call(`/pots/${id}/proposals`, { kind: 'remove', by: dana.address, member: ana.address })
+    pot = await approve(pot, dana)
+    pot = await approve(pot, bruno)
+    expect(pot.proposals[0]!.status).toBe('sent')
+    expect(pot.members.map((m) => m.name)).toEqual(['Bruno', 'Carla', 'Dana'])
+    expect(pot.address).toBe(address)
+
+    // A removed member's approval no longer counts.
+    pot = await call(`/pots/${id}/proposals`, {
+      kind: 'pay',
+      by: dana.address,
+      to: ana.address,
+      amount: '1',
+    })
+    await expect(approve(pot, ana)).rejects.toThrow('Only members can approve.')
+  },
+  120_000,
+)

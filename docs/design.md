@@ -43,28 +43,49 @@ stay the same.
 - Passkeys belong to the app's domain. The domain must be final before real
   members join.
 
-## Stack
+## Layout
 
-Bun, Hono and SQLite for the server. React and Vite with Viem's Tempo module for
-the client. A fee payer relay sponsors a pot's first transactions.
+- `server/` is the mailbox: `index.ts` holds the API and the SQLite store,
+  `chain.ts` holds every call to Tempo.
+- `web/` is the client: `keys.ts` holds the keys and everything that signs,
+  `PotPage.tsx` the lobby and the pot, `ui.tsx` the device's parts.
+- `shared/` holds the types and the bigint-safe JSON that both sides use.
+- `test/flow.test.ts` drives the server on testnet with headless keys.
+
+Bun, Hono and SQLite run the server. React and Vite with Viem's Tempo module run
+the client. In production one Bun process serves both.
+
+## Keys
+
+A member's key is a passkey bound to the app's domain. The same passkey serves
+every pot that person joins, and "I have a passkey" finds their pots on a new
+device.
+
+A `local` key is a P-256 key in the browser's storage. It exists for the solo
+demo's two friends and as a fallback where passkeys do not work. It is not safe
+for real money.
 
 ## Roadmap
 
-1. **Spike.** Done on testnet with headless passkey-type keys: a 2-of-3 pot, one
-   payment, approvals signed apart ([`spike/approve.ts`](../spike/approve.ts)).
-   Not yet tested with real browser passkeys.
-2. **Group money.** Lobby, invite link, propose, approve, activity feed.
-3. **Members and presets.** Add and remove members, weights, and the personal
-   vault and inheritance presets.
-4. **Budgets.** A pot grants an access key with a spending limit and a period,
+1. **Spike.** Done: [`spike/approve.ts`](../spike/approve.ts).
+2. **Group money.** Done: lobby, invite link, propose, approve, activity.
+3. **Members.** Done: ask to join, add, remove, change the threshold, and weights
+   set in the lobby. Not done: change a weight after the lobby closes.
+4. **Real devices.** Test passkeys on phones and laptops, and two people at once.
+5. **Hosting.** Pick the domain first, as passkeys are bound to it. Add a fee
+   payer so a pot can send before it holds a fee balance.
+6. **Budgets.** A pot grants an access key with a spending limit and a period,
    so an agent or a service spends within what the group approved.
-5. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
+7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
    scheduled for December 8, 2026.
 
 ## Open questions
 
 - Members learn of a proposal from a link in their chat. Web push is not planned
   for the first version.
+- Anyone with a pot's link can read it and, as a member, propose. Requests to
+  the server carry no signature yet, so a member's address is taken on trust for
+  proposing and cancelling. Approvals are safe: Tempo checks each one.
 - The personal vault needs keys that do not sync between a person's devices.
   Browser passkeys on Apple devices sync through iCloud Keychain, so this preset
   needs a native helper that uses the Secure Enclave.

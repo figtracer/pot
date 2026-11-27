@@ -6,6 +6,8 @@
 
 [Quick start](#quick-start) | [How it works](#how-it-works) | [Design](docs/design.md) | [Roadmap](docs/design.md#roadmap)
 
+<img src="docs/assets/pot.jpg" width="720" alt="A pot with one of two keys turned on a 48 dollar payment">
+
 </div>
 
 ---
@@ -15,19 +17,21 @@ Pot is shared money for a group of people, built on Tempo
 Each member joins with a passkey, and a payment runs only when enough members
 approve it. No seed phrase, no hardware wallet and no contract.
 
-> Pot is an early prototype and runs on Tempo testnet only. Today the
-> repository holds the approval spike; the app is not built yet.
+> Pot is a prototype and runs on Tempo testnet only, with play money. It is not
+> deployed anywhere yet.
 
 ## Highlights
 
-- One address for the group. Members can join, leave or replace a lost phone
-  and the address and balance stay the same.
+- One address for the group. Members can join or leave, and the address and
+  balance stay the same.
 - Approval is Face ID or Touch ID. Any 3 of 5 friends, or any rule that weights
   and a threshold can express.
 - The server is a mailbox. It stores the pot's configuration and passes requests
   between members, and it never holds a key.
-- One model, three uses: group money, a personal vault across your own devices,
-  and an inheritance vault.
+- Each device rebuilds the transaction from what the screen shows and signs only
+  if the server's request matches it.
+- A solo demo puts two friends' keys in your browser, so one person can see the
+  whole flow.
 
 ## Quick start
 
@@ -35,27 +39,28 @@ approve it. No seed phrase, no hardware wallet and no contract.
 git clone https://github.com/figtracer/pot.git
 cd pot
 bun install
-bun run spike
+bun run dev
 ```
 
-The last command creates a 2-of-3 pot of passkey-type keys on testnet, funds it
-from the faucet and pays 5 test dollars with two approvals signed apart:
+Open <http://localhost:5173> and press **TRY IT ALONE**. The pot fills with test
+dollars from the faucet. Type an amount, pick who gets paid, press **PROPOSE**,
+then tap a friend's lock to turn their key.
 
-```text
-pot 0x2C1D3DaE2B96508476b80D2da2B752C4bf04B1f1
-funded { amount: 1000000000000n, decimals: 6, formatted: "1000000" }
-paid success 0x964481a4b21b3a62b4ba2c1d6f5aeeec201a139eb7c00d5cc940ac348ec7f9ad
-payee balance { amount: 5000000n, decimals: 6, formatted: "5" }
-registered true
+To run it as one process, as a host would:
+
+```sh
+bun run build
+bun run start   # serves the app and the API on port 8787
 ```
 
-Keys are random on each run, so your address and hash will differ.
+`bun test` drives the server through a pot's whole life on testnet: a payment,
+a new member and a removed one.
 
 ## How it works
 
 A pot is a set of owners, a weight for each, and a threshold:
 
-| Preset | Owners | Weights | Threshold |
+| Use | Owners | Weights | Threshold |
 | --- | --- | --- | :---: |
 | Group money | 5 friends | 1 each | 3 |
 | Personal vault | your phone, laptop and security key | 1 each | 2 |
@@ -68,6 +73,9 @@ with no transaction, and it can receive stablecoins at once.
 To pay, one member proposes a payment. The server prepares the transaction once.
 Each member sees the recipient and amount on their own device and approves. When
 the approvals reach the threshold, the server submits it.
+
+To change who is in, a member proposes it and the others approve, as they would
+a payment. A new person asks to join from the invite link.
 
 ## What the server can and cannot do
 
@@ -83,6 +91,15 @@ the approvals reach the threshold, the server submits it.
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See
 [design](docs/design.md) for the protocol rules behind each row.
+
+## What is and is not tested
+
+| Path | |
+| --- | :---: |
+| Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
+| The whole flow in a browser with keys stored in the browser | Yes |
+| Passkeys on a real device (Face ID, Touch ID, security key) | No |
+| Two people on two devices at the same time | No |
 
 ## Documentation
 
