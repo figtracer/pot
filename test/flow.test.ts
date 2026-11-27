@@ -75,6 +75,10 @@ test('a pot pays, gains a member and loses one', async () => {
   expect(pot.address).toMatch(/^0x/)
 
   pot = await call(`/pots/${id}/fund`, {})
+
+  // A second press right after the first must work too.
+
+  pot = await call(`/pots/${id}/fund`, {})
   expect(BigInt(pot.balance!)).toBeGreaterThan(0n)
 
   // A payment needs two of the three members.
@@ -91,6 +95,42 @@ test('a pot pays, gains a member and loses one', async () => {
   expect(pot.proposals[0]!.status).toBe('sent')
   const paid = await client.token.getBalance({ account: dana.address, token })
   expect(paid.amount).toBe(12_500_000n)
+
+  // The pot holds four currencies, and a payment can use any of them.
+
+  expect(pot.balances).toHaveLength(4)
+
+  const beta = '0x20c0000000000000000000000000000000000002'
+
+  pot = await call(`/pots/${id}/proposals`, {
+    kind: 'pay',
+
+    by: bruno.address,
+
+    to: dana.address,
+
+    amount: '3',
+
+    token: beta,
+  })
+
+  pot = await approve(pot, bruno)
+
+  pot = await approve(pot, carla)
+
+  expect(pot.proposals[0]!.status).toBe('sent')
+
+  const inBeta = await client.token.getBalance({ account: dana.address, token: beta })
+
+  expect(inBeta.amount).toBe(3_000_000n)
+
+  // Any member can repaint the pot, and nobody else can.
+
+  pot = await call(`/pots/${id}/color`, { by: carla.address, color: 'sky' })
+
+  expect(pot.color).toBe('sky')
+
+  await expect(call(`/pots/${id}/color`, { by: dana.address, color: 'rose' })).rejects.toThrow()
 
   // Dana asks to join, and the members approve the update.
   pot = await call(`/pots/${id}/members`, dana.member)

@@ -3,17 +3,20 @@
 // URL parameters, for screenshots of one state:
 //   webgl       force the WebGL2 backend
 //   low         use the low quality setting
-//   n=60        coins at the start (placed at once unless `drop` is set)
-//   view=face   a close look at one coin; `edge` looks at its side, `top` into the pot
+//   n=60        coins at the start, shared evenly by the kinds (placed at once unless `drop` is set)
+//   counts=30,20,5,5   coins of each kind at the start, in place of `n`
+//   view=face   a close look at one coin; `edge` looks at its side, `top` into the pot,
+//               `kinds` shows one coin of each kind face-on, apart from the pot
 //   act=explode|payout|gather|cycle   an action to run after `at` seconds (default 1)
-//   ff=2        with `act`: run the action at once and the scene 2 seconds ahead
+//   kind=1      with `act=payout`: only coins of this kind leave
+//   ff=2        run the action, if any, at once and the scene 2 seconds ahead
 //   bench       show how long placing took and the CPU cost of a frame
 
 import * as THREE from 'three/webgpu'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { createCoins } from '../src/scene/coins'
 import { createPhysics } from '../src/scene/physics'
-import type { Body, Ctx, Shard } from '../src/scene/types'
+import type { Body, CoinKind, Ctx, Shard } from '../src/scene/types'
 
 const params = new URLSearchParams(window.location.search)
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!
@@ -89,7 +92,19 @@ scene.add(pot)
 const ctx: Ctx = { renderer, scene, camera, quality }
 const physics = await createPhysics()
 physics.setContainer(cavity)
-const coins = await createCoins(ctx, physics, { cavity, slot })
+const kinds: CoinKind[] = [
+  { color: '#2775CA', mark: '$' },
+  { color: '#2f9e6f', mark: 'P' },
+  { color: '#e0873a', mark: 'β' },
+  { color: '#8a6fd1', mark: 'θ' },
+]
+const builtFrom = performance.now()
+const coins = await createCoins(ctx, physics, { cavity, slot }, kinds)
+const builtIn = performance.now() - builtFrom
+
+/** Shares `n` coins between the kinds as evenly as it can; the first kinds get the rest. */
+const share = (n: number) =>
+  kinds.map((_, k) => Math.floor((n + kinds.length - 1 - k) / kinds.length))
 
 // Box shards stand in for the broken pot: two rings of flat pieces where the wall is.
 const shardGroup = new THREE.Group()
@@ -147,16 +162,23 @@ async function cycle() {
   coins.release()
 }
 
+const payKind = params.has('kind') ? Number(params.get('kind')) : undefined
+const payOut = (n: number, kind?: number) =>
+  coins.payOut(n, away, kind).then(() => console.log('paid'))
+
 const actions: Record<string, () => unknown> = {
-  'count 0': () => coins.setCount(0),
-  'count 5': () => coins.setCount(5),
-  'count 20': () => coins.setCount(20),
-  'count 60': () => coins.setCount(60),
-  'count 80': () => coins.setCount(80),
-  '40 at once': () => coins.setCount(40, { instant: true }),
+  'count 0': () => coins.setCounts(share(0)),
+  'count 5': () => coins.setCounts(share(5)),
+  'count 20': () => coins.setCounts(share(20)),
+  'count 60': () => coins.setCounts(share(60)),
+  'count 80': () => coins.setCounts(share(80)),
+  '40 at once': () => coins.setCounts(share(40), { instant: true }),
+  'uneven 30 6 3 1': () => coins.setCounts([30, 6, 3, 1]),
+  'only $': () => coins.setCounts([20, 0, 0, 0]),
   rattle: () => coins.rattle(1),
   explode: breakPot,
-  'pay out 8': () => coins.payOut(8, away).then(() => console.log('paid')),
+  'pay out 8': () => payOut(8),
+  ...Object.fromEntries(kinds.map((kind, k) => [`pay out 4 ${kind.mark}`, () => payOut(4, k)])),
   gather: () => coins.gather().then(() => console.log('gathered')),
   release: () => {
     mendPot()
@@ -173,7 +195,18 @@ for (const [label, run] of Object.entries(actions)) {
 
 const view = params.get('view')
 const target = new THREE.Vector3(0, 0.9, 0)
-if (view === 'face') {
+if (view === 'kinds') {
+  // One plain coin of each kind in a row on the bench, with the shape and material of the real ones.
+  kinds.forEach((_, k) => {
+    const source = scene.getObjectByName(`coins-${k}`) as THREE.InstancedMesh
+    const coin = new THREE.Mesh(source.geometry, source.material)
+    coin.position.set((k - (kinds.length - 1) / 2) * 0.4, 0.015, 2)
+    coin.castShadow = coin.receiveShadow = true
+    scene.add(coin)
+  })
+  camera.position.set(0, 2, 2.3)
+  target.set(0, 0, 2)
+} else if (view === 'face') {
   camera.position.set(0.05, cavity.floorY + 0.75, 0.42)
   target.set(0, cavity.floorY, 0)
 } else if (view === 'edge') {
@@ -198,25 +231,36 @@ window.addEventListener('resize', resize)
 resize()
 
 const startedAt = performance.now()
-const first = Number(params.get('n') ?? (view === 'face' || view === 'edge' ? 1 : 24))
-coins.setCount(first, { instant: !params.has('drop') })
+const close = view === 'face' || view === 'edge'
+const first = params.has('counts')
+  ? params.get('counts')!.split(',').map(Number)
+  : share(Number(params.get('n') ?? (view === 'kinds' ? 0 : close ? 1 : 24)))
+coins.setCounts(first, { instant: !params.has('drop') })
 
 const placedIn = performance.now() - startedAt
 
-const act = params.get('act')
-if (act && params.has('ff')) {
-  const run = { explode: breakPot, payout: actions['pay out 8']!, gather: actions.gather! }[act]
-  run?.()
+const backend = `${isWebGPU ? 'WebGPU' : 'WebGL2'} ${quality}`
+const tally = () =>
+  `coins ${coins.count}: ` + kinds.map((kind, k) => `${kind.mark} ${coins.countOf(k)}`).join('  ')
+
+const acts: Record<string, () => unknown> = {
+  explode: breakPot,
+  payout: () => payOut(8, payKind),
+  gather: actions.gather!,
+}
+const act = params.get('act') ?? ''
+if (params.has('ff')) {
+  acts[act]?.()
   for (let t = 0; t < Number(params.get('ff')); t += 1 / 60) {
     physics.step(1 / 60)
     coins.update(1 / 60, t)
   }
 } else if (act) {
-  const run = { explode: breakPot, payout: actions['pay out 8']!, gather: actions.gather!, cycle }[
-    act
-  ]
+  const run = { ...acts, cycle }[act]
   setTimeout(() => run?.(), Number(params.get('at') ?? 1) * 1000)
 }
+// The frame loop writes this line again; a screenshot of one state shows it as it is here.
+info.textContent = `${backend}  ${tally()}  built in ${builtIn.toFixed(0)} ms`
 
 // `bench` times the CPU side of a frame: the world step plus the coin update.
 if (params.has('bench')) {
@@ -226,14 +270,18 @@ if (params.has('bench')) {
     coins.update(1 / 60, i / 60)
   }
   const each = (performance.now() - from) / 300
-  info.textContent = `placed in ${placedIn.toFixed(0)} ms, ${each.toFixed(2)} ms per frame on the CPU`
+  info.textContent =
+    `${backend}  ${tally()}  built in ${builtIn.toFixed(0)} ms, ` +
+    `placed in ${placedIn.toFixed(0)} ms, ${each.toFixed(2)} ms per frame on the CPU`
 }
 
 // For driving the lab from the console: `lab.advance(2)` runs two seconds at once.
 Object.assign(window, {
   lab: {
     coins,
+    kinds,
     physics,
+    scene,
     actions,
     advance(seconds: number) {
       const from = performance.now()
@@ -265,8 +313,8 @@ renderer.setAnimationLoop((now: number) => {
     const fps = (frames * 1000) / (now - since)
     const cpu = busy / frames
     info.textContent =
-      `${isWebGPU ? 'WebGPU' : 'WebGL2'} ${quality}  coins ${coins.count}  ${fps.toFixed(0)} fps  ` +
-      `${cpu.toFixed(2)} ms on the CPU  placed in ${placedIn.toFixed(0)} ms`
+      `${backend}  ${tally()}  ${fps.toFixed(0)} fps  ${cpu.toFixed(2)} ms on the CPU  ` +
+      `built in ${builtIn.toFixed(0)} ms, placed in ${placedIn.toFixed(0)} ms`
     frames = 0
     busy = 0
     since = now

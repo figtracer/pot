@@ -15,7 +15,7 @@ export async function api<T = Pot>(path: string, body?: unknown): Promise<T> {
   return json as T
 }
 
-export type Known = { id: string; name: string; creatorToken?: string }
+export type Known = { id: string; name: string; color?: string; creatorToken?: string }
 
 const store = 'pot:pots'
 
@@ -34,9 +34,12 @@ export function remember(pot: Known) {
   localStorage.setItem(store, JSON.stringify(next.slice(0, 30)))
 }
 
+/** Base units as a number of dollars. */
+export const dollars = (base: string) => Number(BigInt(base)) / 1e6
+
 export const usd = (base: string | null | undefined) => {
   if (base == null) return '—'
-  const value = Number(BigInt(base)) / 1e6
+  const value = dollars(base)
   return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 

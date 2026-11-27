@@ -20,9 +20,10 @@ export function setKnock(fn: (() => void) | null) {
   onKnock = fn
 }
 
-/** Where the pot sits on screen: a little above the middle, clear of the buttons below. */
+/** Where the pot sits on screen: in the space left of the panel, or above it on a phone. */
 function place(target: Director) {
-  target.offset(0, innerWidth < 1040 ? 0.09 : 0.02)
+  if (innerWidth < 960) target.offset(0, 0.27)
+  else target.offset(-218 / innerWidth, 0)
 }
 
 export function SceneCanvas({ play }: { play: boolean }) {

@@ -79,6 +79,8 @@ export interface Vessel {
    * and the whole pot returns with one more gold seam than before (kintsugi).
    */
   reassemble(seconds: number): Promise<void>
+  /** Sets the glaze: `body` for the pot, `band` for the dipped foot and the lining. Eased. */
+  setColor(body: THREE.ColorRepresentation, band: THREE.ColorRepresentation): void
   /** How many repairs the pot shows as gold seams. Set once at load for an old pot. */
   setRepairs(count: number): void
   readonly broken: boolean
@@ -107,21 +109,32 @@ export interface Physics {
 
 export type CreatePhysics = () => Promise<Physics>
 
-/** coins.ts: the USDC coins. They use the physics world passed at creation. */
+/** One kind of coin: a currency, drawn in its own colour with its own mark. */
+export type CoinKind = {
+  /** The enamel colour of the face. */
+  color: string
+  /** `$` draws the dollar sign in two broken ring arcs. Any other text is one glyph in the same arcs. */
+  mark: string
+}
+
+/** coins.ts: the coins, one kind for each currency. They use the physics world passed at creation. */
 export interface Coins {
   /**
-   * Sets how many coins the pot holds. New coins drop in through `slot` one
-   * after another; with `instant` they appear already settled. Fewer coins
-   * removes the surplus quietly.
+   * Sets how many coins of each kind the pot holds: `counts[i]` coins of
+   * `kinds[i]`. New coins drop in through `slot` one after another; with
+   * `instant` they appear already settled. Surplus coins are removed quietly.
    */
-  setCount(count: number, options?: { instant?: boolean }): void
-  /** Coins currently in the scene. */
+  setCounts(counts: number[], options?: { instant?: boolean }): void
+  /** Coins currently in the scene, of every kind. */
   readonly count: number
+  /** Coins of one kind currently in the scene. */
+  countOf(kind: number): number
   /**
    * Sends `n` coins away as a payment: they lift out of the pile, arc toward
-   * `toward` (world space, usually off screen) and vanish. Resolves when the last is gone.
+   * `toward` (world space, usually off screen) and vanish. With `kind`, only
+   * coins of that kind leave. Resolves when the last is gone.
    */
-  payOut(n: number, toward: THREE.Vector3): Promise<void>
+  payOut(n: number, toward: THREE.Vector3, kind?: number): Promise<void>
   /**
    * Brings scattered coins back to the pot before a repair: they leave
    * physics, hop to a tidy stack inside `cavity`, and wait. Resolves when all arrived.
@@ -139,4 +152,5 @@ export type CreateCoins = (
   ctx: Ctx,
   physics: Physics,
   vessel: Pick<Vessel, 'cavity' | 'slot'>,
+  kinds: CoinKind[],
 ) => Promise<Coins>

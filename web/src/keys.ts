@@ -5,12 +5,12 @@
 // fallback for browsers without passkeys.
 
 import { Account, AccountConfig, Actions, createClient, P256, WebAuthnP256 } from 'viem/tempo'
+import { currencies, currencyOf, decimals } from '../../shared/money'
 import { decode } from '../../shared/wire'
 import type { Address, ConfigDetail, NewMember, PayDetail, Pot, Proposal } from '../../shared/types'
 import { parseUnits } from 'viem'
 
-export const token = '0x20c0000000000000000000000000000000000001'
-export const decimals = 6
+const token = currencies[0]!.token
 
 const client = createClient({ feeToken: token, testnet: true })
 
@@ -148,7 +148,7 @@ function matches(
       ? Actions.token.transfer.call({
           amount: parseUnits((proposal.detail as PayDetail).amount, decimals),
           to: (proposal.detail as PayDetail).to,
-          token,
+          token: currencyOf((proposal.detail as PayDetail).token).token,
         })
       : Actions.accounts.updateConfig.call({
           currentConfig: AccountConfig.fromRpc(pot.config as never),

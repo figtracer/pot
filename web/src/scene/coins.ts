@@ -1,11 +1,11 @@
-// The USDC coins: one instanced mesh, a Rapier body per coin, and the small
-// animations for coins that arrive, are paid out, or hop back into the pot.
+// The coins: one instanced mesh for each kind of coin, a Rapier body per coin,
+// and the small animations for coins that arrive, are paid out, or hop back
+// into the pot.
 
 import * as THREE from 'three/webgpu'
 import { asPotPhysics, COIN_RADIUS, COIN_THICKNESS } from './physics'
-import type { Body, CreateCoins } from './types'
+import type { Body, CoinKind, CreateCoins } from './types'
 
-const BLUE = '#2775CA'
 const DROPS_PER_SECOND = 12
 const UP = new THREE.Vector3(0, 1, 0)
 
@@ -20,6 +20,11 @@ const MARK_DOLLAR =
   '-70.83c-16.67 0-29.17 12.5-29.17 29.17v4.17c16.67 104.17 83.33 179.17 220.83 200v100c0 ' +
   '16.67 12.5 29.17 33.33 33.33h62.5c16.67 0 29.17-12.5 33.33-33.33v-100c125-20.83 ' +
   '208.33-108.33 208.33-220.83z'
+// A glyph mark is as tall as the dollar sign, and stays inside this radius, clear of the arcs.
+const GLYPH_HEIGHT = 900
+const GLYPH_REACH = 520
+const GLYPH_FONT =
+  '800 1000px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
 const MARK_ARCS =
   'M787.5 1595.83c-325-116.67-491.67-479.17-370.83-800 62.5-175 200-308.33 370.83-370.83 ' +
   '16.67-8.33 25-20.83 25-41.67V325c0-16.67-8.33-29.17-25-33.33-4.17 0-12.5 0-16.67 4.17' +
@@ -36,12 +41,33 @@ function canvasOf(size: number) {
   return { canvas, g: canvas.getContext('2d', { willReadFrequently: true })! }
 }
 
-function drawMark(g: CanvasRenderingContext2D, size: number, color: string) {
+/** Draws the ring arcs with the mark inside them: the dollar path, or the text as one glyph. */
+function drawMark(g: CanvasRenderingContext2D, size: number, color: string, mark: string) {
   g.save()
   g.scale(size / 2000, size / 2000)
   g.fillStyle = color
-  g.fill(new Path2D(MARK_DOLLAR))
   g.fill(new Path2D(MARK_ARCS))
+  if (mark === '$') {
+    g.fill(new Path2D(MARK_DOLLAR))
+  } else {
+    g.font = GLYPH_FONT
+    g.textAlign = 'left'
+    g.textBaseline = 'alphabetic'
+    // The glyph is centred by its ink, not by its advance or its baseline.
+    const ink = g.measureText(mark)
+    const width = ink.actualBoundingBoxLeft + ink.actualBoundingBoxRight
+    const height = ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent
+    if (width > 0 && height > 0) {
+      const fit = Math.min(GLYPH_HEIGHT / height, (GLYPH_REACH * 2) / Math.hypot(width, height))
+      g.translate(1000, 1000)
+      g.scale(fit, fit)
+      g.fillText(
+        mark,
+        ink.actualBoundingBoxLeft - width / 2,
+        ink.actualBoundingBoxAscent - height / 2,
+      )
+    }
+  }
   g.restore()
 }
 
@@ -68,17 +94,28 @@ function blur(data: Float32Array, size: number, radius: number, passes: number) 
   }
 }
 
-/** Paints the face: colour, a normal map that raises the mark, and roughness plus metalness. */
-function faceTextures(size: number, anisotropy: number) {
-  const color = canvasOf(size)
-  color.g.fillStyle = BLUE
-  color.g.fillRect(0, 0, size, size)
-  drawMark(color.g, size, '#ffffff')
+function textureOf(canvas: HTMLCanvasElement, srgb: boolean, anisotropy: number) {
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
+  map.anisotropy = anisotropy
+  return map
+}
 
+/** Paints the colour of a face: the enamel with the mark in white. */
+function colorTexture(size: number, anisotropy: number, kind: CoinKind) {
+  const { canvas, g } = canvasOf(size)
+  g.fillStyle = kind.color
+  g.fillRect(0, 0, size, size)
+  drawMark(g, size, '#ffffff', kind.mark)
+  return textureOf(canvas, true, anisotropy)
+}
+
+/** Paints the relief of a mark: a normal map that raises it, and roughness plus metalness. */
+function reliefTextures(size: number, anisotropy: number, mark: string) {
   const mask = canvasOf(size)
   mask.g.fillStyle = '#000'
   mask.g.fillRect(0, 0, size, size)
-  drawMark(mask.g, size, '#fff')
+  drawMark(mask.g, size, '#fff', mark)
   const pixels = mask.g.getImageData(0, 0, size, size).data
   const height = new Float32Array(size * size)
   for (let i = 0; i < height.length; i++) height[i] = pixels[i * 4]! / 255
@@ -118,22 +155,15 @@ function faceTextures(size: number, anisotropy: number) {
   }
   normal.g.putImageData(normalImage, 0, 0)
 
-  const texture = (canvas: HTMLCanvasElement, srgb: boolean) => {
-    const map = new THREE.CanvasTexture(canvas)
-    map.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace
-    map.anisotropy = anisotropy
-    return map
-  }
   return {
-    map: texture(color.canvas, true),
-    normalMap: texture(normal.canvas, false),
-    surfaceMap: texture(surface.canvas, false),
+    normalMap: textureOf(normal.canvas, false, anisotropy),
+    surfaceMap: textureOf(surface.canvas, false, anisotropy),
   }
 }
 
 /**
  * The coin shape: a sunk face, a raised rim and a reeded edge. The faces map
- * the whole texture; the edge maps a corner of it, which is plain blue.
+ * the whole texture; the edge maps a corner of it, which is plain enamel.
  */
 function coinGeometry(segments: number) {
   const R = COIN_RADIUS
@@ -232,6 +262,9 @@ function coinGeometry(segments: number) {
 type Mode = 'physics' | 'fly' | 'hop' | 'held' | 'dying'
 
 type Coin = {
+  /** The index of the coin's kind, and its place in that kind's mesh. */
+  kind: number
+  slot: number
   mode: Mode
   body: Body | null
   position: THREE.Vector3
@@ -256,9 +289,10 @@ type Coin = {
   done: (() => void) | null
 }
 
-export const createCoins: CreateCoins = async (ctx, world, vessel) => {
+export const createCoins: CreateCoins = async (ctx, world, vessel, kinds) => {
   const physics = asPotPhysics(world)
   const high = ctx.quality === 'high'
+  // The most coins in the scene, of every kind together.
   const max = high ? 80 : 40
   const { cavity, slot } = vessel
 
@@ -268,33 +302,47 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
   } catch {
     // The backend is not ready yet, so the plain filter stays.
   }
-  const textures = faceTextures(high ? 1024 : 512, anisotropy)
-  const shared = {
-    map: textures.map,
-    normalMap: textures.normalMap,
-    normalScale: new THREE.Vector2(1, 1),
-    roughnessMap: textures.surfaceMap,
-    metalnessMap: textures.surfaceMap,
-    roughness: 1,
-    metalness: 1,
-    envMapIntensity: 1.25,
-  }
-  // The clear coat gives the wet enamel shine; the low setting does without it.
-  const material = high
-    ? new THREE.MeshPhysicalMaterial({ ...shared, clearcoat: 0.7, clearcoatRoughness: 0.12 })
-    : new THREE.MeshStandardMaterial(shared)
+  const textureSize = high ? 1024 : 512
+  // Kinds with the same mark share its relief; only the colour is painted for each kind.
+  const reliefs = new Map<string, ReturnType<typeof reliefTextures>>()
   const geometry = coinGeometry(high ? 64 : 40)
-  const mesh = new THREE.InstancedMesh(geometry, material, max)
-  mesh.name = 'coins'
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  mesh.frustumCulled = false
-  mesh.count = 0
-  ctx.scene.add(mesh)
+  // One mesh for each kind. They share the geometry, and each can hold every coin.
+  const meshes = kinds.map((kind, k) => {
+    let relief = reliefs.get(kind.mark)
+    if (!relief) {
+      relief = reliefTextures(textureSize, anisotropy, kind.mark)
+      reliefs.set(kind.mark, relief)
+    }
+    const shared = {
+      map: colorTexture(textureSize, anisotropy, kind),
+      normalMap: relief.normalMap,
+      normalScale: new THREE.Vector2(1, 1),
+      roughnessMap: relief.surfaceMap,
+      metalnessMap: relief.surfaceMap,
+      roughness: 1,
+      metalness: 1,
+      envMapIntensity: 1.25,
+    }
+    // The clear coat gives the wet enamel shine; the low setting does without it.
+    const material = high
+      ? new THREE.MeshPhysicalMaterial({ ...shared, clearcoat: 0.7, clearcoatRoughness: 0.12 })
+      : new THREE.MeshStandardMaterial(shared)
+    const mesh = new THREE.InstancedMesh(geometry, material, max)
+    mesh.name = `coins-${k}`
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    mesh.castShadow = true
+    mesh.receiveShadow = true
+    mesh.frustumCulled = false
+    mesh.count = 0
+    ctx.scene.add(mesh)
+    return mesh
+  })
 
   const coins: Coin[] = []
-  let pending = 0
+  /** Coins of each kind that still wait to drop. */
+  const pending = kinds.map(() => 0)
+  /** Coins of each kind in its mesh, counted again at every layout. */
+  const used = kinds.map(() => 0)
   let dropTimer = 0
   let time = 0
   let holding = false
@@ -307,8 +355,17 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
   const tmpQ = new THREE.Quaternion()
   const tmpV = new THREE.Vector3()
   const rand = (spread: number) => (Math.random() - 0.5) * 2 * spread
+  const sum = (list: number[]) => list.reduce((total, n) => total + n, 0)
+  const shuffle = (list: unknown[]) => {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[list[i], list[j]] = [list[j], list[i]]
+    }
+  }
 
-  const blank = (): Coin => ({
+  const blank = (kind: number): Coin => ({
+    kind,
+    slot: 0,
     mode: 'physics',
     body: null,
     position: new THREE.Vector3(),
@@ -340,7 +397,7 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
     for (let k = 1; k <= rings; k++) {
       counts.push(Math.floor((Math.PI * 2 * ((k * reach) / rings)) / step))
     }
-    const perLayer = counts.reduce((sum, n) => sum + n, 0)
+    const perLayer = sum(counts)
     const layer = Math.floor(index / perLayer)
     let i = index % perLayer
     let ring = 0
@@ -358,6 +415,36 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
   const live = (coin: Coin) =>
     coin.mode !== 'dying' && coin.mode !== 'fly' && coin.next?.mode !== 'fly'
 
+  /** Takes one waiting coin at random, so the kinds drop in a mixed order. */
+  const nextDrop = () => {
+    let pick = Math.floor(Math.random() * sum(pending))
+    let kind = 0
+    while (pick >= pending[kind]!) pick -= pending[kind++]!
+    pending[kind]!--
+    return kind
+  }
+
+  /**
+   * The counts the pot can show: whole, not negative, and at most `max` in
+   * all. When there are too many, every kind keeps its share, and at least one coin.
+   */
+  const fit = (counts: number[]) => {
+    const wanted = kinds.map((_, k) => Math.max(0, Math.round(counts[k] ?? 0)) || 0)
+    const total = sum(wanted)
+    if (total <= max) return wanted
+    const share = wanted.map((n) => (n * max) / total)
+    const fitted = share.map((n) => (n > 0 ? Math.max(1, Math.floor(n)) : 0))
+    let left = max - sum(fitted)
+    for (; left > 0; left--) {
+      // The kind that lost the most to rounding gets the next coin.
+      const lost = share.map((n, k) => n - fitted[k]!)
+      fitted[lost.indexOf(Math.max(...lost))]!++
+    }
+    // The coins kept for small kinds come from the largest ones.
+    for (; left < 0; left++) fitted[fitted.indexOf(Math.max(...fitted))]!--
+    return fitted
+  }
+
   /** Sets the coin's next move. A move it replaces counts as done. */
   const plan = (coin: Coin, next: NonNullable<Coin['next']>) => {
     coin.next?.done()
@@ -371,8 +458,8 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
     coin.body = null
   }
 
-  const drop = () => {
-    const coin = blank()
+  const drop = (kind: number) => {
+    const coin = blank(kind)
     const reach = Math.min(0.14, Math.max(0, cavity.radius - COIN_RADIUS - 0.05))
     coin.position.set(slot.x + rand(reach), slot.y + rand(0.03), slot.z + rand(reach))
     coin.quaternion.setFromEuler(new THREE.Euler(rand(1.3), rand(Math.PI), rand(1.3)))
@@ -384,13 +471,16 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
       { x: rand(5), y: rand(3), z: rand(5) },
     )
     coins.push(coin)
+    layoutDirty = true
   }
 
   /**
-   * Adds `n` coins with no drop. They start as a loose column over the pot, a
-   * few per level so none overlap, and the world runs ahead until they rest.
+   * Adds one coin for each entry of `added`, a kind index, with no drop. They
+   * start as a loose column over the pot, a few per level so none overlap, and
+   * the world runs ahead until they rest.
    */
-  const place = (n: number) => {
+  const place = (added: number[]) => {
+    const n = added.length
     const first = coins.filter(live).length
     // New coins start above the ones already in the pot.
     let base = cavity.floorY
@@ -408,7 +498,7 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
     let turn = 0
     let ring = inner
     for (let i = 0; i < n; i++) {
-      const coin = blank()
+      const coin = blank(added[i]!)
       if (holding) {
         heapSlot(first + i, coin.position)
         coin.quaternion.setFromAxisAngle(UP, rand(Math.PI))
@@ -438,6 +528,7 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
     }
     if (!holding && n > 0) physics.settle(5)
     for (const coin of coins) coin.dirty = true
+    layoutDirty = true
   }
 
   const removeAt = (index: number) => {
@@ -528,50 +619,70 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
       run(finish)
     })
 
+  const write = (coin: Coin) => {
+    matrix.compose(coin.position, coin.quaternion, size.setScalar(Math.max(coin.scale, 1e-4)))
+    meshes[coin.kind]!.setMatrixAt(coin.slot, matrix)
+  }
+
   return {
     get count() {
-      let n = pending
+      let n = sum(pending)
       for (const coin of coins) if (live(coin)) n++
       return n
     },
 
-    setCount(count, options) {
-      const target = Math.max(0, Math.min(max, Math.round(count)))
-      const shown = coins.filter(live)
-      if (options?.instant) {
-        pending = 0
-        if (target > shown.length) place(target - shown.length)
-        for (let i = shown.length - 1; i >= target; i--) removeAt(coins.indexOf(shown[i]!))
-        return
-      }
-      if (target >= shown.length) {
-        pending = target - shown.length
-        return
-      }
-      pending = 0
-      // The newest coins go first; each one shrinks where it lies.
-      for (let i = shown.length - 1; i >= target; i--) {
-        const coin = shown[i]!
-        coin.mode = 'dying'
-        coin.start = time + (shown.length - 1 - i) * 0.02
-      }
+    countOf(kind) {
+      let n = pending[kind] ?? 0
+      for (const coin of coins) if (coin.kind === kind && live(coin)) n++
+      return n
     },
 
-    payOut(n, toward) {
-      const pool = coins.filter(live)
+    setCounts(counts, options) {
+      const targets = fit(counts)
+      const added: number[] = []
+      kinds.forEach((_, k) => {
+        const shown = coins.filter((coin) => coin.kind === k && live(coin))
+        const target = targets[k]!
+        pending[k] = 0
+        if (target >= shown.length) {
+          if (!options?.instant) pending[k] = target - shown.length
+          else for (let i = shown.length; i < target; i++) added.push(k)
+          return
+        }
+        // The newest coins go first; each one shrinks where it lies.
+        for (let i = shown.length - 1; i >= target; i--) {
+          const coin = shown[i]!
+          if (options?.instant) {
+            removeAt(coins.indexOf(coin))
+          } else {
+            coin.mode = 'dying'
+            coin.start = time + (shown.length - 1 - i) * 0.02
+          }
+        }
+      })
+      // The new coins go in together, shuffled, so the kinds mix in the heap.
+      shuffle(added)
+      if (added.length > 0) place(added)
+    },
+
+    payOut(n, toward, kind) {
+      const pool = coins.filter((coin) => live(coin) && (kind === undefined || coin.kind === kind))
       if (physics.hasContainer || holding) {
         // In a whole pot the top of the pile leaves first.
         for (const coin of pool) if (coin.body) physics.read(coin.body, coin.position, tmpQ)
         pool.sort((p, q) => q.position.y - p.position.y)
       } else {
-        for (let i = pool.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1))
-          ;[pool[i], pool[j]] = [pool[j]!, pool[i]!]
-        }
+        shuffle(pool)
       }
       const chosen = pool.slice(0, Math.max(0, Math.round(n)))
       // Coins still waiting to drop can pay too; they just never appear.
-      pending = Math.max(0, pending - (Math.round(n) - chosen.length))
+      let short = Math.round(n) - chosen.length
+      pending.forEach((waits, k) => {
+        if (kind !== undefined && k !== kind) return
+        const taken = Math.max(0, Math.min(waits, short))
+        pending[k] = waits - taken
+        short -= taken
+      })
       if (chosen.length === 0) return Promise.resolve()
       const to = toward.clone()
       const gap = Math.min(0.08, 1.4 / chosen.length)
@@ -647,12 +758,12 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
       if (disposed) return
       time += dt
 
-      if (pending > 0 && !holding) {
+      let waits = holding ? 0 : sum(pending)
+      if (waits > 0) {
         dropTimer += dt
-        while (dropTimer >= 1 / DROPS_PER_SECOND && pending > 0) {
+        for (; dropTimer >= 1 / DROPS_PER_SECOND && waits > 0; waits--) {
           dropTimer -= 1 / DROPS_PER_SECOND
-          pending--
-          drop()
+          drop(nextDrop())
         }
       } else {
         dropTimer = 1 / DROPS_PER_SECOND
@@ -706,23 +817,24 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
         }
 
         if (moved && !layoutDirty) {
-          matrix.compose(coin.position, coin.quaternion, size.setScalar(Math.max(coin.scale, 1e-4)))
-          mesh.setMatrixAt(i, matrix)
-          mesh.instanceMatrix.needsUpdate = true
+          write(coin)
+          meshes[coin.kind]!.instanceMatrix.needsUpdate = true
         }
       }
 
-      // After a removal the coins change places in the buffer, so all are written again.
+      // When coins come or go they change places in the buffers, so all are written again.
       if (layoutDirty) {
         layoutDirty = false
-        mesh.count = coins.length
-        coins.forEach((coin, i) => {
-          matrix.compose(coin.position, coin.quaternion, size.setScalar(Math.max(coin.scale, 1e-4)))
-          mesh.setMatrixAt(i, matrix)
+        used.fill(0)
+        for (const coin of coins) {
+          coin.slot = used[coin.kind]!++
+          write(coin)
+        }
+        meshes.forEach((mesh, k) => {
+          mesh.count = used[k]!
+          mesh.instanceMatrix.needsUpdate = true
         })
-        mesh.instanceMatrix.needsUpdate = true
       }
-      if (mesh.count !== coins.length) mesh.count = coins.length
     },
 
     dispose() {
@@ -731,13 +843,17 @@ export const createCoins: CreateCoins = async (ctx, world, vessel) => {
       for (const coin of coins) if (coin.body) physics.remove(coin.body)
       coins.length = 0
       for (const finish of [...waiting]) finish()
-      ctx.scene.remove(mesh)
-      mesh.dispose()
+      for (const mesh of meshes) {
+        ctx.scene.remove(mesh)
+        mesh.dispose()
+        mesh.material.map?.dispose()
+        mesh.material.dispose()
+      }
       geometry.dispose()
-      material.dispose()
-      textures.map.dispose()
-      textures.normalMap.dispose()
-      textures.surfaceMap.dispose()
+      for (const relief of reliefs.values()) {
+        relief.normalMap.dispose()
+        relief.surfaceMap.dispose()
+      }
     },
   }
 }

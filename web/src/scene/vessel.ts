@@ -50,7 +50,6 @@ const LOW: FractureOptions = {
 
 const CREAM = '#ecebe2'
 const SAGE = '#aab6a0'
-const SAGE_DARK = '#93a38a'
 const INK = '#2b3e25'
 const CLAY = '#96887a'
 const GOLD = '#e0ad3e'
@@ -69,6 +68,8 @@ const COOL_SECONDS = 1.8
 /** The part of a repair each shard spends in flight; the rest is the stagger. */
 const FLIGHT = 0.45
 const DUST_COUNT = 36
+/** Seconds a change of glaze colour takes. */
+const TINT_SECONDS = 0.7
 
 const floatUniform = (value: number) => uniform(value)
 type Uniform = ReturnType<typeof floatUniform>
@@ -202,7 +203,10 @@ function pieceGeometry(pieces: Piece[], origin: THREE.Vector3): THREE.BufferGeom
 
 // The glaze: cream with a dipped sage foot, a sage inside, small iron specks,
 // and bare clay on broken faces.
-function glazeMaterial(molten: Uniform): THREE.MeshPhysicalNodeMaterial {
+type Tint = ReturnType<typeof colorUniform>
+const colorUniform = (value: string) => uniform(new THREE.Color(value))
+
+function glazeMaterial(molten: Uniform, body: Tint, band: Tint): THREE.MeshPhysicalNodeMaterial {
   const rest = attribute('aRest', 'vec3')
   const kind = attribute('aKind', 'float')
   const y = rest.y
@@ -214,8 +218,9 @@ function glazeMaterial(molten: Uniform): THREE.MeshPhysicalNodeMaterial {
   const dip = float(0.52).add(cloud.mul(0.035)).add(fine.mul(0.012))
   const dipped = smoothstep(dip.sub(0.012), dip.add(0.012), y).oneMinus()
   const pooled = smoothstep(0.0, 0.035, abs(y.sub(dip))).oneMinus()
-  const outside = mix(color(CREAM), color(SAGE), dipped).mul(pooled.mul(-0.1).add(1))
-  const lining = mix(color(SAGE_DARK), color(CREAM), smoothstep(RIM_Y - 0.03, RIM_Y + 0.03, y))
+  const outside = mix(body, band, dipped).mul(pooled.mul(-0.1).add(1))
+  // The lining is the band's glaze, a little deeper where less light reaches.
+  const lining = mix(band.mul(0.86), body, smoothstep(RIM_Y - 0.03, RIM_Y + 0.03, y))
 
   // The face: two small eyes and two nostrils, painted in dark green ink.
   const dot = (theta: number, height: number, radius: number) => {
@@ -312,7 +317,12 @@ export const createVessel: CreateVessel = async (ctx) => {
   const progress = floatUniform(10)
   const repairs = floatUniform(0)
   const fresh = floatUniform(-1)
-  const glaze = glazeMaterial(molten)
+  const bodyTint = colorUniform(CREAM)
+  const bandTint = colorUniform(SAGE)
+  const tintFrom = { body: new THREE.Color(CREAM), band: new THREE.Color(SAGE) }
+  const tintTo = { body: new THREE.Color(CREAM), band: new THREE.Color(SAGE) }
+  let tintTime = TINT_SECONDS
+  const glaze = glazeMaterial(molten, bodyTint, bandTint)
   const cracksMat = crackMaterial(crackLevel)
   const gold = goldMaterial(progress, repairs, fresh)
 
@@ -731,6 +741,14 @@ export const createVessel: CreateVessel = async (ctx) => {
       })
     },
 
+    setColor(body, band) {
+      tintFrom.body.copy(bodyTint.value)
+      tintFrom.band.copy(bandTint.value)
+      tintTo.body.set(body)
+      tintTo.band.set(band)
+      tintTime = 0
+    },
+
     setRepairs(count) {
       repairCount = Math.min(seamCount, Math.max(0, Math.floor(count)))
       repairs.value = repairCount
@@ -746,6 +764,12 @@ export const createVessel: CreateVessel = async (ctx) => {
         const u = crackTime / CRACK_SECONDS
         crackLevel.value = crackStart + (crackTarget - crackStart) * (1 - Math.pow(1 - u, 3))
         crackMesh.visible = !broken && crackLevel.value > 0
+      }
+      if (tintTime < TINT_SECONDS) {
+        tintTime = Math.min(TINT_SECONDS, tintTime + dt)
+        const u = tintTime / TINT_SECONDS
+        bodyTint.value.lerpColors(tintFrom.body, tintTo.body, u)
+        bandTint.value.lerpColors(tintFrom.band, tintTo.band, u)
       }
       updateSpring(dt)
       updateFlight(dt)

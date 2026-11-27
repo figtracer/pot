@@ -59,6 +59,8 @@ stay the same.
   repair. The scene loads after the page and the app works without it.
   `web/lab/` holds a test page for each part, and `/?smash` breaks the pot by
   itself in development.
+- `shared/money.ts` lists the currencies a pot can hold and the glazes it can
+  wear. Both the server and the client read it.
 - `shared/` holds the types and the bigint-safe JSON that both sides use.
 - `test/flow.test.ts` drives the server on testnet with headless keys.
 
@@ -89,6 +91,15 @@ for real money.
    so an agent or a service spends within what the group approved.
 7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
    scheduled for December 8, 2026.
+
+## Money and colour
+
+A pot holds every currency in `shared/money.ts`: on testnet, the four dollars
+the faucet gives. The balance is their sum. A payment names one currency and
+pays its fee in the same one, so a pot needs no second currency to send.
+
+A pot's colour is one of six glazes. It is stored with the pot on the server,
+not on the chain, and any member can change it.
 
 ## Open questions
 

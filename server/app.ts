@@ -7,6 +7,7 @@
 
 import { Hono } from 'hono'
 import { isAddress, isAddressEqual } from 'viem'
+import { currencies, isGlaze } from '../shared/money'
 import type {
   Address,
   ConfigDetail,
@@ -30,7 +31,7 @@ export const schema = `
   CREATE TABLE IF NOT EXISTS pots (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, demo INTEGER NOT NULL,
     creator_token TEXT NOT NULL, address TEXT, config TEXT, threshold INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL, color TEXT NOT NULL DEFAULT 'cream'
   );
   CREATE TABLE IF NOT EXISTS members (
     pot_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, weight INTEGER NOT NULL,
@@ -59,6 +60,7 @@ type PotRow = {
   address: Address | null
   config: string | null
   threshold: number
+  color: string | null
 }
 type MemberRow = Member & { pot_id: string; credential_id: string; public_key: string }
 type ProposalRow = {
@@ -100,6 +102,13 @@ const same = (a: string, b: string) => isAddressEqual(a as Address, b as Address
 
 /** Builds the API over one store. */
 export function createApi(db: Db) {
+  // Stores made before pots had a colour gain the column here.
+  try {
+    db.run("ALTER TABLE pots ADD COLUMN color TEXT NOT NULL DEFAULT 'cream'")
+  } catch {
+    // The column is already there.
+  }
+
   function potRow(potId: string) {
     const row = db.get('SELECT * FROM pots WHERE id = ?', potId) as PotRow | null
     if (!row) throw new Refusal('No such pot.', 404)
@@ -128,11 +137,12 @@ export function createApi(db: Db) {
   }
 
   // Balances change only when a transaction lands, so a short cache is enough.
-  const balances = new Map<string, { at: number; value: string | null }>()
-  async function balanceOf(address: Address) {
+  type Held = { token: Address; amount: string }[]
+  const balances = new Map<string, { at: number; value: Held | null }>()
+  async function balancesOf(address: Address) {
     const hit = balances.get(address)
     if (hit && Date.now() - hit.at < 2500) return hit.value
-    const value = await chain.balance(address).catch(() => hit?.value ?? null)
+    const value = await chain.balances(address).catch(() => hit?.value ?? null)
     balances.set(address, { at: Date.now(), value })
     return value
   }
@@ -143,6 +153,7 @@ export function createApi(db: Db) {
       'SELECT * FROM proposals WHERE pot_id = ? ORDER BY created_at DESC LIMIT 40',
       potId,
     ) as ProposalRow[]
+    const held = row.address ? await balancesOf(row.address) : null
     return {
       id: row.id,
       name: row.name,
@@ -151,7 +162,11 @@ export function createApi(db: Db) {
       address: row.address,
       threshold: row.threshold,
       config: row.config ? JSON.parse(row.config) : null,
-      balance: row.address ? await balanceOf(row.address) : null,
+      balance: held ? held.reduce((sum, b) => sum + BigInt(b.amount), 0n).toString() : null,
+      balances: (held ?? [])
+        .filter((b) => b.amount !== '0')
+        .sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1)),
+      color: row.color ?? 'cream',
       members: memberRows(potId)
         .filter((m) => m.status !== 'removed')
         .map(({ address, name, weight, status, kind }) => ({
@@ -343,18 +358,32 @@ export function createApi(db: Db) {
     const potId = id(10)
     const creatorToken = id(24)
     db.run(
-      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at) VALUES (?, ?, 'lobby', ?, ?, 1, ?)",
+      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?)",
       potId,
       text(body.name, 32),
       body.demo ? 1 : 0,
       creatorToken,
       Date.now(),
+      isGlaze(body.color) ? body.color : 'cream',
     )
     addMember(potId, newMember(body.member ?? {}), 'active')
     return c.json({ id: potId, creatorToken })
   })
 
   api.get('/pots/:id', async (c) => c.json(await view(c.req.param('id'))))
+
+  // Changes the pot's glaze. It is only how the pot looks, so any member may do it.
+  api.post('/pots/:id/color', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = await c.req.json()
+    if (!isGlaze(body.color)) throw new Refusal('Pick one of the glazes.')
+    const member = memberRows(row.id).find(
+      (m) => m.status === 'active' && same(m.address, body.by ?? '0x'),
+    )
+    if (!member) throw new Refusal('Only members can repaint the pot.', 403)
+    db.run('UPDATE pots SET color = ? WHERE id = ?', body.color, row.id)
+    return c.json(await view(row.id))
+  })
 
   // Joins a lobby, or asks to join a pot that is already open.
   api.post('/pots/:id/members', async (c) => {
@@ -406,7 +435,7 @@ export function createApi(db: Db) {
   api.post('/pots/:id/fund', async (c) => {
     const row = potRow(c.req.param('id'))
     if (!row.address) throw new Refusal('Close the lobby first.', 409)
-    limit(`fund:${row.id}`, 1, 60_000)
+    limit(`fund:${row.id}`, 8, 60_000)
     await chain.fund(row.address)
     balances.delete(row.address)
     return c.json(await view(row.id))
@@ -436,8 +465,15 @@ export function createApi(db: Db) {
         if (!/^\d{1,9}(\.\d{1,6})?$/.test(body.amount ?? '') || Number(body.amount) <= 0)
           throw new Refusal('Enter an amount such as 12.50.')
         kind = 'pay'
-        detail = { to: body.to, amount: body.amount, memo: String(body.memo ?? '').slice(0, 60) }
-        wire = await chain.preparePayment(row.address, saved, body.to, body.amount)
+        const currency = currencies.find((c) => same(c.token, body.token ?? currencies[0]!.token))
+        if (!currency) throw new Refusal('The pot does not hold that currency.')
+        detail = {
+          to: body.to,
+          amount: body.amount,
+          memo: String(body.memo ?? '').slice(0, 60),
+          token: currency.token,
+        }
+        wire = await chain.preparePayment(row.address, saved, body.to, body.amount, currency.token)
       } else {
         let next: Owner[]
         let threshold = row.threshold

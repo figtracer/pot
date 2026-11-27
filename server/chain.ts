@@ -4,10 +4,10 @@
 import { parseUnits } from 'viem'
 import { Account, AccountConfig, Actions, createClient, P256 } from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
+import { currencies, decimals } from '../shared/money'
 import type { Address, Owner } from '../shared/types'
 
-export const token = '0x20c0000000000000000000000000000000000001'
-export const decimals = 6
+const token = currencies[0]!.token
 
 export const client = createClient({ feeToken: token, testnet: true })
 
@@ -38,20 +38,37 @@ function open(address: Address, saved: SavedConfig) {
     : Account.fromConfig({ ...config, address })
 }
 
-async function prepare(address: Address, saved: SavedConfig, call: { to: Address; data: string }) {
+async function prepare(
+  address: Address,
+  saved: SavedConfig,
+  call: { to: Address; data: string },
+  feeToken: Address = token,
+) {
   const request = await client.prepareTransactionRequest({
     account: open(address, saved),
     // Raw calls only, so each member's device decodes what it signs.
     calls: [{ to: call.to, data: call.data as `0x${string}` }],
     // Its own nonce sequence, so open proposals do not block each other.
     nonceKey: BigInt(P256.randomPrivateKey()) >> 8n,
+    feeToken,
   } as never)
   return encode(request)
 }
 
-export function preparePayment(address: Address, saved: SavedConfig, to: Address, amount: string) {
-  const call = Actions.token.transfer.call({ amount: parseUnits(amount, decimals), to, token })
-  return prepare(address, saved, call)
+/** A payment in one currency. Its fee is paid in the same currency. */
+export function preparePayment(
+  address: Address,
+  saved: SavedConfig,
+  to: Address,
+  amount: string,
+  currency: Address,
+) {
+  const call = Actions.token.transfer.call({
+    amount: parseUnits(amount, decimals),
+    to,
+    token: currency,
+  })
+  return prepare(address, saved, call, currency)
 }
 
 export function prepareUpdate(
@@ -87,9 +104,12 @@ export async function submit(
   return { hash: receipt.transactionHash, ok: receipt.status === 'success' }
 }
 
-export async function balance(address: Address) {
-  const { amount } = await client.token.getBalance({ account: address, token })
-  return amount.toString()
+/** The pot's balance in every currency, in base units. */
+export async function balances(address: Address) {
+  const amounts = await Promise.all(
+    currencies.map((c) => client.token.getBalance({ account: address, token: c.token })),
+  )
+  return currencies.map((c, i) => ({ token: c.token, amount: amounts[i]!.amount.toString() }))
 }
 
 export async function fund(address: Address) {

@@ -1,52 +1,97 @@
-// The few parts that sit over the 3D pot: the top bar, the row of members,
-// buttons, and a sheet that slides up for anything that needs typing.
+// The parts of the interface: one panel beside the pot (under it on a
+// phone), and a sheet that slides up when something needs typing.
 
-import { type ButtonHTMLAttributes, type ReactNode, useEffect, useState } from 'react'
+import {
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type InputHTMLAttributes,
+  type ReactNode,
+  useEffect,
+  useState,
+} from 'react'
+import { type Glaze, glazes } from '../../shared/money'
+import { type Known, known } from './api'
 import { isMuted, setMuted } from './sound'
 
+const band = (color: string | undefined) =>
+  glazes[(color ?? 'cream') as Glaze]?.band ?? glazes.cream.band
+
+/** The page: the pot's stage with a small bar over it, and the panel. */
 export function Page({
   children,
   onHome,
-  side,
+  color,
 }: {
   children: ReactNode
   onHome?: () => void
-  side?: ReactNode
+  color?: string
 }) {
   const [muted, setMutedState] = useState(isMuted())
   return (
-    <div className="page">
+    <div className="app" style={{ '--accent': band(color) } as CSSProperties}>
       <header className="bar">
         <button className="brand" onClick={onHome}>
           pot
         </button>
-        <span className="bar-side">
-          <button
-            className="quiet"
-            aria-pressed={!muted}
-            onClick={() => {
-              setMuted(!muted)
-              setMutedState(!muted)
-            }}
-          >
-            sound {muted ? 'off' : 'on'}
-          </button>
-          {side}
-        </span>
+        <button
+          className="quiet"
+          aria-pressed={!muted}
+          onClick={() => {
+            setMuted(!muted)
+            setMutedState(!muted)
+          }}
+        >
+          sound {muted ? 'off' : 'on'}
+        </button>
       </header>
-      {children}
+      <main className="panel">{children}</main>
     </div>
   )
 }
 
-/** The words above the pot. */
-export function Head({ children }: { children: ReactNode }) {
-  return <section className="head">{children}</section>
+/** The pots this browser knows, as tabs. The way to have several pots. */
+export function Switcher({ current, go }: { current?: string; go: (path: string) => void }) {
+  const pots = known()
+  if (!pots.length) return null
+  return (
+    <nav className="switcher" aria-label="Your pots">
+      {pots.map((pot: Known) => (
+        <button
+          key={pot.id}
+          className="tabpot"
+          aria-current={pot.id === current}
+          onClick={() => go(`/p/${pot.id}`)}
+        >
+          <i style={{ background: band(pot.color) }} />
+          {pot.name}
+        </button>
+      ))}
+      <button className="tabpot tabpot-new" aria-current={!current} onClick={() => go('/')}>
+        + New
+      </button>
+    </nav>
+  )
 }
 
-/** Everything below the pot: cards, the members and the main buttons. */
-export function Foot({ children }: { children: ReactNode }) {
-  return <section className="foot">{children}</section>
+/** A titled part of the panel. */
+export function Section({
+  title,
+  count,
+  children,
+}: {
+  title: string
+  count?: number
+  children: ReactNode
+}) {
+  return (
+    <section className="section">
+      <h2 className="section-title">
+        {title}
+        {count ? <b>{count}</b> : null}
+      </h2>
+      {children}
+    </section>
+  )
 }
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'go' | 'plain' }
@@ -55,7 +100,41 @@ export function Button({ tone = 'plain', className = '', ...rest }: ButtonProps)
   return <button {...rest} className={`button button-${tone} ${className}`} />
 }
 
-/** One member under the pot. The ring closes when they have approved. */
+const signs = {
+  add: 'M12 5v14M5 12h14',
+  pay: 'M7 17 17 7M9 7h8v8',
+  invite:
+    'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  members:
+    'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3.5 19a5.5 5.5 0 0 1 11 0M16 5.2a3 3 0 0 1 0 5.6M17.5 14.3a5.5 5.5 0 0 1 3 4.7',
+}
+
+/** One of the pot's main actions: a sign over a short label. */
+export function Action({
+  sign,
+  label,
+  ...rest
+}: { sign: keyof typeof signs; label: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button {...rest} className="action">
+      <span className="action-sign">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden>
+          <path
+            d={signs[sign]}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+      {label}
+    </button>
+  )
+}
+
+/** One member. The circle fills when they have approved. */
 export function Face({
   name,
   on,
@@ -82,6 +161,28 @@ export function Face({
       <span className="face-name">{name}</span>
       {tag ? <span className="face-tag">{tag}</span> : null}
     </button>
+  )
+}
+
+/** The glazes a pot can wear. */
+export function Swatches({ value, onPick }: { value: string; onPick: (glaze: Glaze) => void }) {
+  return (
+    <div className="swatches" role="radiogroup" aria-label="Colour">
+      {(Object.keys(glazes) as Glaze[]).map((glaze) => (
+        <button
+          key={glaze}
+          role="radio"
+          aria-checked={glaze === value}
+          aria-label={glaze}
+          title={glaze}
+          className="swatch"
+          style={{
+            background: `linear-gradient(${glazes[glaze].body} 55%, ${glazes[glaze].band} 55%)`,
+          }}
+          onClick={() => onPick(glaze)}
+        />
+      ))}
+    </div>
   )
 }
 
@@ -119,38 +220,11 @@ export function Sheet({
 export function Field({
   label,
   ...rest
-}: { label: string } & React.InputHTMLAttributes<HTMLInputElement>) {
+}: { label: string } & InputHTMLAttributes<HTMLInputElement>) {
   return (
     <label className="field">
       <span>{label}</span>
       <input {...rest} />
     </label>
-  )
-}
-
-export function Tabs<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T
-  options: { id: T; label: string; badge?: number }[]
-  onChange: (id: T) => void
-}) {
-  return (
-    <div className="tabs" role="tablist">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          role="tab"
-          aria-selected={o.id === value}
-          className="tab"
-          onClick={() => onChange(o.id)}
-        >
-          {o.label}
-          {o.badge ? <b>{o.badge}</b> : null}
-        </button>
-      ))}
-    </div>
   )
 }

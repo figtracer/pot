@@ -1,32 +1,35 @@
-// The first screen: a pot to play with, and two ways in. Open a pot with
-// friends, or try one alone.
+// The first screen: your pots, and two ways to start a new one. Open a pot
+// with friends, or try one alone.
 
 import { useEffect, useState } from 'react'
+import type { Glaze } from '../../shared/money'
 import { api, known, remember } from './api'
 import { asMember, createLocal, createPasskey, findPasskey, passkeysWork, self } from './keys'
 import type { Shell } from './main'
 import { withDirector } from './Scene'
-import { Button, Field, Foot, Head, Page, Sheet } from './ui'
+import { Button, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
 
 export function Home({ go, say }: Shell) {
   const me = self()
   const [pot, setPot] = useState('')
   const [name, setName] = useState(me?.name ?? '')
+  const [color, setColor] = useState<Glaze>('cream')
   const [busy, setBusy] = useState<string | null>(null)
   const [browserKey, setBrowserKey] = useState(!passkeysWork())
   const [opening, setOpening] = useState(false)
   const pots = known()
 
-  // A show pot to play with: tap it three times and it breaks.
+  // A show pot. It wears the colour picked for the next pot.
   useEffect(
     () =>
       withDirector((director) => {
-        director.setBalance(2500, true)
+        director.setBalances([1800, 400, 200, 100], true)
         director.setRepairs(2)
         director.setProgress(0)
       }),
     [],
   )
+  useEffect(() => withDirector((director) => director.setGlaze(color)), [color])
 
   /** The key for the person at this browser, made on first use. */
   async function myKey(fallbackName: string) {
@@ -48,14 +51,15 @@ export function Home({ go, say }: Shell) {
   }
 
   const open = () =>
-    run('Opening the lobby…', async () => {
+    run('Opening…', async () => {
       const key = await myKey('Me')
       const title = pot.trim() || 'Our pot'
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
         name: title,
+        color,
         member: asMember(key),
       })
-      remember({ id: created.id, name: title, creatorToken: created.creatorToken })
+      remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
       go(`/p/${created.id}`)
     })
 
@@ -69,12 +73,13 @@ export function Home({ go, say }: Shell) {
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
         name: 'Demo pot',
         demo: true,
+        color,
         member: asMember(key),
       })
       for (const friend of friends) await api(`/pots/${created.id}/members`, asMember(friend))
       await api(`/pots/${created.id}/seal`, { threshold: 2, creatorToken: created.creatorToken })
       await api(`/pots/${created.id}/fund`, {}).catch(() => {})
-      remember({ id: created.id, name: 'Demo pot', creatorToken: created.creatorToken })
+      remember({ id: created.id, name: 'Demo pot', color, creatorToken: created.creatorToken })
       go(`/p/${created.id}`)
     })
 
@@ -86,39 +91,71 @@ export function Home({ go, say }: Shell) {
     })
 
   return (
-    <Page>
-      <Head>
-        <h1 className="hero">A group chat with a bank account</h1>
-        <p className="sub">
-          Money that moves only when enough of you say yes. No app, no seed phrase.
-        </p>
-      </Head>
+    <Page color={color}>
+      <Switcher go={go} />
 
-      <Foot>
-        <p className="hint">{busy ?? 'Go on, knock on it. Three knocks and it breaks.'}</p>
-        {pots.length ? (
-          <div className="pills">
-            {pots.slice(0, 4).map((p) => (
-              <button key={p.id} className="pill" onClick={() => go(`/p/${p.id}`)}>
-                {p.name} ›
-              </button>
+      <div className="intro">
+        <h1 className="title">A group chat with a bank account</h1>
+        <p className="lede">
+          A pot is shared money. Anyone in it can ask to pay someone, and the money moves only when
+          enough of you approve.
+        </p>
+      </div>
+
+      <div className="pair">
+        <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
+          Open a pot
+        </Button>
+        <Button disabled={Boolean(busy)} onClick={demo}>
+          {busy ?? 'Try it alone'}
+        </Button>
+      </div>
+
+      <Section title="How it works">
+        <ol className="steps">
+          <li>
+            <b>1</b>
+            <span>
+              <strong>Open a pot</strong> and send your friends the link. Everyone joins with Face
+              ID or Touch ID.
+            </span>
+          </li>
+          <li>
+            <b>2</b>
+            <span>
+              <strong>Put money in.</strong> A pot can hold several currencies at once.
+            </span>
+          </li>
+          <li>
+            <b>3</b>
+            <span>
+              <strong>Ask to pay someone.</strong> When enough of you approve, the pot breaks open
+              and pays.
+            </span>
+          </li>
+        </ol>
+      </Section>
+
+      {pots.length ? (
+        <Section title="Your pots" count={pots.length}>
+          <ul className="list">
+            {pots.map((p) => (
+              <li key={p.id}>
+                <button className="item" onClick={() => go(`/p/${p.id}`)}>
+                  <span className="item-main">{p.name}</span>
+                  <span className="item-side">open ›</span>
+                </button>
+              </li>
             ))}
-          </div>
-        ) : null}
-        <div className="dock">
-          <Button disabled={Boolean(busy)} onClick={demo}>
-            Try it alone
-          </Button>
-          <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
-            Open a pot
-          </Button>
-        </div>
-        {passkeysWork() ? (
-          <button className="quiet" disabled={Boolean(busy)} onClick={signIn}>
-            I already have a passkey
-          </button>
-        ) : null}
-      </Foot>
+          </ul>
+        </Section>
+      ) : null}
+
+      {passkeysWork() ? (
+        <button className="quiet" disabled={Boolean(busy)} onClick={signIn}>
+          I already have a passkey
+        </button>
+      ) : null}
 
       {opening ? (
         <Sheet title="Open a pot" onClose={() => setOpening(false)}>
@@ -139,6 +176,10 @@ export function Home({ go, say }: Shell) {
               onChange={(e) => setName(e.target.value)}
             />
           )}
+          <div className="labelled">
+            <span>Colour</span>
+            <Swatches value={color} onPick={setColor} />
+          </div>
           <p className="fine">
             {me
               ? `You are ${me.name}. Your friends join from a link.`
@@ -152,7 +193,7 @@ export function Home({ go, say }: Shell) {
             ) : null}
           </p>
           <Button tone="go" disabled={Boolean(busy)} onClick={open}>
-            {busy ?? 'Open the lobby'}
+            {busy ?? 'Open the pot'}
           </Button>
         </Sheet>
       ) : null}

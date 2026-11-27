@@ -3,6 +3,7 @@
 // does. The React app talks only to this file.
 
 import * as THREE from 'three/webgpu'
+import { currencies, type Glaze, glazes } from '../../../shared/money'
 import * as sound from '../sound'
 import { createCoins } from './coins'
 import { createPhysics } from './physics'
@@ -14,6 +15,7 @@ export class Director {
   private bodies: Body[] = []
   private busy: Promise<void> = Promise.resolve()
   private dollars: number | null = null
+  private glaze: Glaze = 'cream'
   private cracks = 0
   private knocks = 0
   private gone = false
@@ -37,7 +39,8 @@ export class Director {
   static async create(canvas: HTMLCanvasElement) {
     const stage = await createStage(canvas)
     const [vessel, physics] = await Promise.all([createVessel(stage.ctx), createPhysics()])
-    const coins = await createCoins(stage.ctx, physics, vessel)
+    const kinds = currencies.map(({ color, mark }) => ({ color, mark }))
+    const coins = await createCoins(stage.ctx, physics, vessel, kinds)
     return new Director(stage, vessel, physics, coins)
   }
 
@@ -78,21 +81,48 @@ export class Director {
     )
   }
 
-  /** Shows a pot's balance. The first call fills the pot at once; later rises rain coins in. */
-  setBalance(dollars: number | null, instant = false) {
+  /** Shares the coins between the currencies as the money is shared, each held one at least once. */
+  private share(amounts: number[]) {
+    const total = amounts.reduce((sum, amount) => sum + amount, 0)
+    const coins = this.coinsFor(total)
+    const counts = amounts.map((amount) =>
+      amount > 0 ? Math.max(1, Math.round((coins * amount) / total)) : 0,
+    )
+    // Rounding can pass the limit; take the surplus from the largest pile.
+    let over = counts.reduce((sum, count) => sum + count, 0) - this.max
+    while (over-- > 0) counts[counts.indexOf(Math.max(...counts))]! -= 1
+    return counts
+  }
+
+  /**
+   * Shows a pot's money: dollars held in each currency, in the order of
+   * `currencies`. The first call fills the pot at once; later rises rain coins in.
+   */
+  setBalances(amounts: number[] | null, instant = false) {
     const before = this.dollars
+    const dollars = amounts ? amounts.reduce((sum, amount) => sum + amount, 0) : null
     this.dollars = dollars
     this.queue(async () => {
-      if (dollars == null || dollars <= 0) return this.coins.setCount(0)
+      const none = currencies.map(() => 0)
+      if (!amounts || !dollars) return this.coins.setCounts(none)
       if (before == null || instant)
-        return this.coins.setCount(this.coinsFor(dollars), { instant: true })
+        return this.coins.setCounts(this.share(amounts), { instant: true })
       // A fall in the balance is a payment, and `land` already sent those coins away.
       if (dollars <= before) return
-      const more = Math.max(1, this.coinsFor(dollars) - this.coinsFor(before))
-      this.coins.setCount(Math.min(this.max, this.coins.count + more))
+      const had = this.coins.count
+      this.coins.setCounts(this.share(amounts))
+      const more = Math.max(0, this.coins.count - had)
       // About twelve coins drop in each second.
-      sound.coins(more, more / 12 + 0.3)
+      if (more) sound.coins(more, more / 12 + 0.3)
     })
+  }
+
+  /** Repaints the pot. */
+  setGlaze(name: string) {
+    const glaze = name in glazes ? (name as Glaze) : 'cream'
+    if (glaze === this.glaze) return
+    this.glaze = glaze
+    this.vessel.setColor(glazes[glaze].body, glazes[glaze].band)
   }
 
   /** Shows how far the open proposal is from the threshold, 0 to 1. A rise is a member's knock. */
@@ -130,9 +160,10 @@ export class Director {
 
   /**
    * A proposal reached its threshold: the pot breaks, `paid` dollars of coins
-   * fly away, the rest gather, and the pot is repaired with one more gold seam.
+   * of one currency fly away, the rest gather, and the pot is repaired with
+   * one more gold seam.
    */
-  land(paid: number) {
+  land(paid: number, currency = 0) {
     return this.queue(async () => {
       const { stage, vessel, physics, coins } = this
       const heart = new THREE.Vector3(0, 0.8, 0)
@@ -152,7 +183,7 @@ export class Director {
       if (paid > 0 && coins.count > 0) {
         const leaving = Math.min(coins.count, Math.max(1, Math.round(2 + 2 * Math.log10(paid + 1))))
         sound.payOut(leaving)
-        await coins.payOut(leaving, new THREE.Vector3(7, 3.5, 1.5))
+        await coins.payOut(leaving, new THREE.Vector3(7, 3.5, 1.5), currency)
       }
       await this.wait(0.3)
 
