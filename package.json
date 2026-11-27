@@ -12,9 +12,11 @@
     "fmt": "prettier --write server shared web/src test spike"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "hono": "^4",
     "react": "^19",
     "react-dom": "^19",
+    "three": "^0.187.0",
     "viem": "^2.58.8"
   },
   "devDependencies": {
@@ -22,6 +24,7 @@
     "@types/bun": "latest",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5",
     "prettier": "^3.10.1",
     "typescript": "^5",
