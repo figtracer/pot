@@ -23,7 +23,7 @@ export function setKnock(fn: (() => void) | null) {
 /** Where the pot sits on screen: in the space left of the panel, or above it on a phone. */
 function place(target: Director) {
   if (innerWidth < 960) target.offset(0, 0.27)
-  else target.offset(-218 / innerWidth, 0)
+  else target.offset(-210 / innerWidth, 0)
 }
 
 export function SceneCanvas({ play }: { play: boolean }) {
@@ -65,7 +65,10 @@ export function SceneCanvas({ play }: { play: boolean }) {
 
   return (
     // The stage sizes the canvas from its parent, so the parent is the viewport.
+    // The haze and the grain lie over the picture and take no taps.
     <div className="scene" data-state={state}>
+      <div className="haze" aria-hidden />
+      <div className="grain" aria-hidden />
       <canvas
         ref={canvas}
         onPointerDown={(event) => (down.current = { x: event.clientX, y: event.clientY })}

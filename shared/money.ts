@@ -46,12 +46,14 @@ export const currencyOf = (token: string | undefined) =>
 
 /** A pot's glaze: `body` for the pot, `band` for its dipped foot and for the app's accents. */
 export const glazes = {
-  cream: { body: '#ecebe2', band: '#aab6a0' },
-  sky: { body: '#dce7f3', band: '#6f9bd8' },
-  rose: { body: '#f4dedb', band: '#d98a86' },
-  butter: { body: '#f5eac4', band: '#d9b54a' },
-  lilac: { body: '#e6def3', band: '#9a84cf' },
-  mint: { body: '#d9eee2', band: '#5fae8a' },
+  // `cream` is the default, and the name stays for pots that already have it.
+  cream: { body: '#f1f0ee', band: '#b8b8bc' },
+  onyx: { body: '#2b2b30', band: '#121214' },
+  sky: { body: '#dfe6f5', band: '#8ea6e6' },
+  rose: { body: '#f5e1e6', band: '#e39ab4' },
+  lilac: { body: '#e8e2f6', band: '#a995e6' },
+  mint: { body: '#dcefe9', band: '#7fc9b4' },
+  butter: { body: '#f6efd3', band: '#e2c56a' },
 } as const
 
 export type Glaze = keyof typeof glazes

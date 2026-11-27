@@ -20,7 +20,7 @@ import type { CreateStage, Ctx, Stage } from './types'
 type Mode = 'idle' | 'tense' | 'wide'
 type Pose = { dist: number; el: number; targetY: number; sway: number }
 
-const PAGE = 0x141617
+const PAGE = 0x0b0b0d
 const DEG = Math.PI / 180
 
 // Camera poses. `el` is the elevation, `sway` scales the slow idle orbit.
@@ -84,7 +84,7 @@ export const createStage: CreateStage = async (canvas) => {
   scene.environmentIntensity = 0.42
 
   // Warm key light from the front right. It casts the only shadows.
-  const key = new THREE.DirectionalLight(0xfff0dc, 1.85)
+  const key = new THREE.DirectionalLight(0xf7f5ff, 1.85)
   key.position.set(3.4, 6.5, 4.2)
   key.castShadow = true
   key.shadow.mapSize.setScalar(high ? 2048 : 1024)
@@ -100,9 +100,9 @@ export const createStage: CreateStage = async (canvas) => {
   key.shadow.normalBias = 0.03
 
   // Cool rim light from behind, and a low fill so shadows do not go black.
-  const rim = new THREE.DirectionalLight(0xa9c6ff, 1.1)
+  const rim = new THREE.DirectionalLight(0xb9b4ff, 1.25)
   rim.position.set(-4.5, 3.6, -5)
-  const fill = new THREE.HemisphereLight(0xd6dccd, PAGE, 0.25)
+  const fill = new THREE.HemisphereLight(0xdcdce6, PAGE, 0.25)
   scene.add(key, key.target, rim, fill)
 
   // The floor fades to nothing, so the page colour shows and no horizon is seen.
@@ -110,7 +110,7 @@ export const createStage: CreateStage = async (canvas) => {
   const fade = smoothstep(float(7), float(1.6), reach)
   const contact = smoothstep(float(0.5), float(1.9), reach).mul(0.3).add(0.7)
   const floorMaterial = new THREE.MeshStandardNodeMaterial({ transparent: true })
-  floorMaterial.colorNode = color(0x232421).mul(contact)
+  floorMaterial.colorNode = color(0x18181b).mul(contact)
   floorMaterial.opacityNode = fade
   floorMaterial.roughness = 0.9
   floorMaterial.metalness = 0

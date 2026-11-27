@@ -48,10 +48,10 @@ const LOW: FractureOptions = {
   basePieces: 2,
 }
 
-const CREAM = '#ecebe2'
-const SAGE = '#aab6a0'
-const INK = '#2b3e25'
-const CLAY = '#96887a'
+const CREAM = '#f1f0ee'
+const SAGE = '#b8b8bc'
+const INK = '#1b1b1f'
+const CLAY = '#96928d'
 const GOLD = '#e0ad3e'
 
 /** Most gold seams a pot can show, and the share of crack lines they may cover. */
