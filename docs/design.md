@@ -35,8 +35,8 @@ stay the same.
 
 ## Rules that the app imposes
 
-- Each member's browser decodes the raw request and shows what it does. It does
-  not trust the server's description.
+- Each member's browser rebuilds the call from what the screen shows and signs
+  only if the server's request matches it byte for byte.
 - The request crosses devices in an encoding that keeps bigints. The account
   object does not survive it, so the server attaches the keyless account again
   before it submits.
