@@ -170,20 +170,21 @@ export class Director {
   }
 
   /**
-   * A tap on the canvas. On a real pot it only rattles the coins. In `play`
+   * A tap on the canvas; true if it hit the pot. On a real pot it only rattles the coins. In `play`
    * mode, as on the home page, three knocks break the pot and it repairs itself.
    */
   knock(event: PointerEvent, play: boolean) {
     const at = this.stage.pick(event)
-    if (!at || this.vessel.broken) return
+    if (!at || this.vessel.broken) return false
     this.strike(at, 0.5)
-    if (!play) return
+    if (!play) return true
     this.knocks += 1
     this.vessel.setCracks(Math.min(this.knocks / 3, 1) * 0.85, at)
     if (this.knocks >= 3) {
       this.knocks = 0
       this.land(0)
     }
+    return true
   }
 
   /** Shifts the pot on screen so the panels do not cover it. */

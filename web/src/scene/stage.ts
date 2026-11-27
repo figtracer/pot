@@ -25,9 +25,9 @@ const DEG = Math.PI / 180
 
 // Camera poses. `el` is the elevation, `sway` scales the slow idle orbit.
 const POSES: Record<Mode, Pose> = {
-  idle: { dist: 7.4, el: 27 * DEG, targetY: 0.8, sway: 1 },
-  tense: { dist: 6.2, el: 24 * DEG, targetY: 0.88, sway: 0.35 },
-  wide: { dist: 11, el: 30 * DEG, targetY: 0.95, sway: 0.6 },
+  idle: { dist: 8.4, el: 27 * DEG, targetY: 0.8, sway: 1 },
+  tense: { dist: 7.2, el: 24 * DEG, targetY: 0.88, sway: 0.35 },
+  wide: { dist: 11.5, el: 30 * DEG, targetY: 0.95, sway: 0.6 },
 }
 
 const FOV = 30
@@ -127,7 +127,7 @@ export const createStage: CreateStage = async (canvas) => {
     const mirror = reflector({ resolutionScale, bounces: false })
     floor.add(mirror.target)
     const near = smoothstep(float(4.5), float(0.6), reach)
-    floorMaterial.emissiveNode = mirror.rgb.mul(near).mul(0.03)
+    floorMaterial.emissiveNode = mirror.rgb.mul(near).mul(0.016)
   }
 
   // A small pool of lights for `flash`. They stay in the scene so shaders do not rebuild.

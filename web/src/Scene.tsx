@@ -13,10 +13,16 @@ export function withDirector(fn: (director: Director) => void) {
   else waiting.push(fn)
 }
 
-/** Where the pot sits on screen: centred between the panels, or above them on a phone. */
+let onKnock: (() => void) | null = null
+
+/** Sets what a tap on the pot does, such as approving the open proposal. */
+export function setKnock(fn: (() => void) | null) {
+  onKnock = fn
+}
+
+/** Where the pot sits on screen: a little above the middle, clear of the buttons below. */
 function place(target: Director) {
-  if (innerWidth < 1180) target.offset(0, 0.27)
-  else target.offset(0.02, 0)
+  target.offset(0, innerWidth < 1040 ? 0.09 : 0.02)
 }
 
 export function SceneCanvas({ play }: { play: boolean }) {
@@ -67,7 +73,7 @@ export function SceneCanvas({ play }: { play: boolean }) {
           down.current = null
           // A drag turns the camera; only a tap knocks on the pot.
           if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 6) return
-          director?.knock(event.nativeEvent, play)
+          if (director?.knock(event.nativeEvent, play)) onKnock?.()
         }}
       />
     </div>

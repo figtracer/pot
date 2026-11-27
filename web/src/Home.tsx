@@ -1,12 +1,12 @@
-// The first screen: open a pot with friends, try one alone, or come back
-// to a pot with a passkey.
+// The first screen: a pot to play with, and two ways in. Open a pot with
+// friends, or try one alone.
 
 import { useEffect, useState } from 'react'
 import { api, known, remember } from './api'
 import { asMember, createLocal, createPasskey, findPasskey, passkeysWork, self } from './keys'
 import type { Shell } from './main'
 import { withDirector } from './Scene'
-import { Device, Key, Lcd, Lock, Stage, Tray } from './ui'
+import { Button, Field, Foot, Head, Page, Sheet } from './ui'
 
 export function Home({ go, say }: Shell) {
   const me = self()
@@ -14,6 +14,7 @@ export function Home({ go, say }: Shell) {
   const [name, setName] = useState(me?.name ?? '')
   const [busy, setBusy] = useState<string | null>(null)
   const [browserKey, setBrowserKey] = useState(!passkeysWork())
+  const [opening, setOpening] = useState(false)
   const pots = known()
 
   // A show pot to play with: tap it three times and it breaks.
@@ -47,7 +48,7 @@ export function Home({ go, say }: Shell) {
   }
 
   const open = () =>
-    run('Opening the lobby', async () => {
+    run('Opening the lobby…', async () => {
       const key = await myKey('Me')
       const title = pot.trim() || 'Our pot'
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
@@ -61,8 +62,9 @@ export function Home({ go, say }: Shell) {
   // A pot with two friends whose keys live in this browser, so one person can
   // see the whole flow.
   const demo = () =>
-    run('Building a demo pot', async () => {
-      const key = await myKey('You')
+    run('Building a demo pot…', async () => {
+      // The demo must never dead-end, so a closed passkey prompt falls back to a browser key.
+      const key = await myKey('You').catch(() => createLocal(name.trim() || 'You', true))
       const friends = [createLocal('Bea', false), createLocal('Caio', false)]
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
         name: 'Demo pot',
@@ -77,114 +79,83 @@ export function Home({ go, say }: Shell) {
     })
 
   const signIn = () =>
-    run('Looking for your passkey', async () => {
+    run('Looking for your passkey…', async () => {
       const { pots } = await findPasskey()
       for (const p of pots) remember(p)
       if (pots[0]) go(`/p/${pots[0].id}`)
     })
 
   return (
-    <Stage>
-      <Device>
-        <Lcd>
-          <div className="lcd-top">
-            <span>NEW POT</span>
-            <span>{busy ? 'WORKING' : 'READY'}</span>
-          </div>
-          <div className="lcd-big lcd-word">{busy ?? 'pot'}</div>
-          <div className="lcd-fields">
-            <label>
-              <span>pot</span>
-              <input
-                value={pot}
-                maxLength={32}
-                placeholder="Lisbon trip"
-                onChange={(e) => setPot(e.target.value)}
-              />
-            </label>
-            {me ? null : (
-              <label>
-                <span>you</span>
-                <input
-                  value={name}
-                  maxLength={24}
-                  placeholder="your name"
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-            )}
-          </div>
-        </Lcd>
-
-        <div className="locks" aria-hidden>
-          <Lock name={name.trim() || me?.name || 'you'} on />
-          <Lock name="friend" on />
-          <Lock name="friend" on={false} />
-        </div>
-
-        <div className="pad pad-home">
-          <Key tone="go" span={4} disabled={Boolean(busy)} onClick={open}>
-            OPEN A POT
-          </Key>
-          <Key tone="sage" span={2} disabled={Boolean(busy)} onClick={demo}>
-            TRY IT ALONE
-          </Key>
-          <Key span={2} disabled={Boolean(busy) || !passkeysWork()} onClick={signIn}>
-            I HAVE A PASSKEY
-          </Key>
-        </div>
-
-        <p className="fine">
-          {me
-            ? `Signed in as ${me.name}.`
-            : browserKey
-              ? 'Your key will be stored in this browser.'
-              : 'You will make a passkey with Face ID, Touch ID or a security key.'}{' '}
-          {!me && passkeysWork() ? (
-            <button className="link" onClick={() => setBrowserKey(!browserKey)}>
-              {browserKey ? 'Use a passkey' : 'No passkey? Use a browser key'}
-            </button>
-          ) : null}
+    <Page>
+      <Head>
+        <h1 className="hero">A group chat with a bank account</h1>
+        <p className="sub">
+          Money that moves only when enough of you say yes. No app, no seed phrase.
         </p>
-      </Device>
+      </Head>
 
-      <Tray>
-        <h2>A group chat with a bank account</h2>
-        <ol className="steps">
-          <li>
-            <b>1</b>
-            <span>Open a pot and send the link to your friends.</span>
-          </li>
-          <li>
-            <b>2</b>
-            <span>Everyone joins with a passkey. No app, no seed phrase.</span>
-          </li>
-          <li>
-            <b>3</b>
-            <span>Money moves only when enough of you approve.</span>
-          </li>
-        </ol>
+      <Foot>
+        <p className="hint">{busy ?? 'Go on, knock on it. Three knocks and it breaks.'}</p>
         {pots.length ? (
-          <>
-            <h3>Your pots</h3>
-            <ul className="rows">
-              {pots.map((p) => (
-                <li key={p.id}>
-                  <button className="row" onClick={() => go(`/p/${p.id}`)}>
-                    <span className="avatar">{p.name.slice(0, 1).toUpperCase()}</span>
-                    <span className="row-main">{p.name}</span>
-                    <span className="row-side">open ›</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </>
+          <div className="pills">
+            {pots.slice(0, 4).map((p) => (
+              <button key={p.id} className="pill" onClick={() => go(`/p/${p.id}`)}>
+                {p.name} ›
+              </button>
+            ))}
+          </div>
         ) : null}
-        <p className="fine fine-tray">
-          Pot runs on Tempo testnet. Each pot is one account that the chain itself guards: the
-          server passes messages and never holds a key.
-        </p>
-      </Tray>
-    </Stage>
+        <div className="dock">
+          <Button disabled={Boolean(busy)} onClick={demo}>
+            Try it alone
+          </Button>
+          <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
+            Open a pot
+          </Button>
+        </div>
+        {passkeysWork() ? (
+          <button className="quiet" disabled={Boolean(busy)} onClick={signIn}>
+            I already have a passkey
+          </button>
+        ) : null}
+      </Foot>
+
+      {opening ? (
+        <Sheet title="Open a pot" onClose={() => setOpening(false)}>
+          <Field
+            label="Pot"
+            autoFocus
+            value={pot}
+            maxLength={32}
+            placeholder="Lisbon trip"
+            onChange={(e) => setPot(e.target.value)}
+          />
+          {me ? null : (
+            <Field
+              label="You"
+              value={name}
+              maxLength={24}
+              placeholder="your name"
+              onChange={(e) => setName(e.target.value)}
+            />
+          )}
+          <p className="fine">
+            {me
+              ? `You are ${me.name}. Your friends join from a link.`
+              : browserKey
+                ? 'Your key will be stored in this browser.'
+                : 'You will make a passkey with Face ID, Touch ID or a security key.'}{' '}
+            {!me && passkeysWork() ? (
+              <button className="quiet" onClick={() => setBrowserKey(!browserKey)}>
+                {browserKey ? 'Use a passkey' : 'Use a browser key instead'}
+              </button>
+            ) : null}
+          </p>
+          <Button tone="go" disabled={Boolean(busy)} onClick={open}>
+            {busy ?? 'Open the lobby'}
+          </Button>
+        </Sheet>
+      ) : null}
+    </Page>
   )
 }

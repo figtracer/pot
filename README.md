@@ -30,7 +30,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
   between members, and it never holds a key.
 - Each device rebuilds the transaction from what the screen shows and signs only
   if the server's request matches it.
-- The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
+- The pot is the interface. You knock on it to approve, and everything else is
+  a few words and two buttons over it.
+- It is a real pot, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is repaired with
   one more gold seam. The sounds are made in the browser, with no audio files.
 - A solo demo puts two friends' keys in your browser, so one person can see the
@@ -45,9 +47,9 @@ bun install
 bun run dev
 ```
 
-Open <http://localhost:5173> and press **TRY IT ALONE**. The pot fills with test
-dollars from the faucet. Type an amount, pick who gets paid, press **PROPOSE**,
-then tap a friend's lock to turn their key.
+Open <http://localhost:5173> and press **Try it alone**. The pot fills with test
+dollars from the faucet. Press **Pay someone**, pick an amount and a friend,
+then knock on the pot to approve and tap a friend's circle to approve as them.
 
 To host it, pick one:
 
