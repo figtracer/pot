@@ -3,6 +3,7 @@
 // does. The React app talks only to this file.
 
 import * as THREE from 'three/webgpu'
+import * as sound from '../sound'
 import { createCoins } from './coins'
 import { createPhysics } from './physics'
 import { createStage } from './stage'
@@ -89,6 +90,8 @@ export class Director {
       if (dollars <= before) return
       const more = Math.max(1, this.coinsFor(dollars) - this.coinsFor(before))
       this.coins.setCount(Math.min(this.max, this.coins.count + more))
+      // About twelve coins drop in each second.
+      sound.coins(more, more / 12 + 0.3)
     })
   }
 
@@ -103,13 +106,18 @@ export class Director {
       if (this.vessel.broken) return
       const at = this.front
       this.vessel.setCracks(next, at)
-      if (rose) this.strike(at, 0.75)
+      if (rose) {
+        this.strike(at, 0.75)
+        sound.crack(next)
+      }
       this.stage.frame(next > 0 ? 'tense' : 'idle')
     })
   }
 
   private strike(at: THREE.Vector3, strength: number) {
     this.vessel.hit(at, strength)
+    sound.knock(strength)
+    if (this.coins.count) sound.coins(Math.min(this.coins.count, 6), 0.25, 0.05)
     this.coins.rattle(strength)
     this.stage.shake(strength * 0.35)
     this.stage.flash(at, '#fff3d6', strength * 0.6)
@@ -130,27 +138,32 @@ export class Director {
       const heart = new THREE.Vector3(0, 0.8, 0)
       vessel.setCracks(1, this.front)
       stage.frame('wide')
+      sound.crack(1)
       await this.wait(0.35)
 
       physics.setContainer(null)
       this.bodies = vessel.shatter().map((shard) => physics.addShard(shard))
       physics.explode(heart, 1)
       stage.shake(1)
+      sound.shatter()
       stage.flash(heart, '#ffffff', 1)
       await this.wait(1.5)
 
       if (paid > 0 && coins.count > 0) {
         const leaving = Math.min(coins.count, Math.max(1, Math.round(2 + 2 * Math.log10(paid + 1))))
+        sound.payOut(leaving)
         await coins.payOut(leaving, new THREE.Vector3(7, 3.5, 1.5))
       }
       await this.wait(0.3)
 
       for (const body of this.bodies) physics.remove(body)
       this.bodies = []
+      sound.mend(1.8)
       await Promise.all([vessel.reassemble(1.8), coins.gather()])
       stage.flash(heart, '#ffcf6b', 0.9)
       physics.setContainer(vessel.cavity)
       coins.release()
+      sound.coins(Math.min(coins.count, 8), 0.5, 0.06)
       this.cracks = 0
       stage.frame('idle')
     })

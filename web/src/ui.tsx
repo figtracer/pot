@@ -1,16 +1,30 @@
 // The physical parts that every screen is built from: the pot's body, its
 // screen, its keys and the tray that sits beside it.
 
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { type ButtonHTMLAttributes, type ReactNode, useState } from 'react'
+import { isMuted, setMuted } from './sound'
 
 export function Stage({ children, onHome }: { children: ReactNode; onHome?: () => void }) {
+  const [muted, setMutedState] = useState(isMuted())
   return (
     <div className="stage">
       <header className="bar">
         <button className="brand" onClick={onHome}>
           pot
         </button>
-        <span className="net">testnet · play money</span>
+        <span className="bar-side">
+          <button
+            className="mute"
+            aria-pressed={!muted}
+            onClick={() => {
+              setMuted(!muted)
+              setMutedState(!muted)
+            }}
+          >
+            sound {muted ? 'off' : 'on'}
+          </button>
+          <span className="net">testnet · play money</span>
+        </span>
       </header>
       <main className="bench">{children}</main>
     </div>

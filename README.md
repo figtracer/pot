@@ -32,7 +32,7 @@ approve it. No seed phrase, no hardware wallet and no contract.
   if the server's request matches it.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is repaired with
-  one more gold seam.
+  one more gold seam. The sounds are made in the browser, with no audio files.
 - A solo demo puts two friends' keys in your browser, so one person can see the
   whole flow.
 
@@ -102,7 +102,9 @@ the server. Before that, the saved configuration is the only record. See
 | Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
 | The same flow on the deployed site | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |
+| The 3D pot: crack, break, pay out and repair, desktop and phone size, headless at 60 fps | Yes |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
+| The 3D pot on a real phone, and how the sounds sound | No |
 | Two people on two devices at the same time | No |
 
 ## Documentation

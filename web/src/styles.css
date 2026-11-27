@@ -120,6 +120,25 @@ a {
   letter-spacing: -0.01em;
 }
 
+.bar-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.mute {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--mute);
+  text-decoration: underline;
+  text-decoration-color: rgba(154, 169, 145, 0.4);
+  text-underline-offset: 3px;
+}
+
+.mute:hover {
+  color: var(--ink);
+}
+
 .net {
   display: inline-flex;
   align-items: center;
