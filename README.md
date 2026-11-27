@@ -6,7 +6,7 @@
 
 [Website](https://pot.figtracer.com) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Design](docs/design.md) | [Roadmap](docs/design.md#roadmap)
 
-<img src="docs/assets/pot.jpg" width="720" alt="A pot with one of two keys turned on a 48 dollar payment">
+<img src="docs/assets/pot.jpg" width="720" alt="The ceramic pot breaking open as a payment is approved, with USDC coins in the air">
 
 </div>
 
@@ -30,6 +30,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
   between members, and it never holds a key.
 - Each device rebuilds the transaction from what the screen shows and signs only
   if the server's request matches it.
+- The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
+  it, the last one breaks it and the paid coins fly off, and it is repaired with
+  one more gold seam.
 - A solo demo puts two friends' keys in your browser, so one person can see the
   whole flow.
 

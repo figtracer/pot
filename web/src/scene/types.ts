@@ -61,7 +61,8 @@ export interface Vessel {
   slot: THREE.Vector3
   /**
    * How close the pot is to breaking, 0 to 1. Cracks spread from `from` (world
-   * space, default the front) as the level rises, and never shrink until `reassemble`.
+   * space, default the front) as the level rises. A lower level fades the
+   * cracks beyond it, as when a proposal is cancelled.
    */
   setCracks(level: number, from?: THREE.Vector3): void
   /** A knock: the pot squashes and wobbles. `strength` 0 to 1. */

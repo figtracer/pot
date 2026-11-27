@@ -16,6 +16,7 @@ import {
   sign,
 } from './keys'
 import type { Shell } from './main'
+import { withDirector } from './Scene'
 import { Device, Key, Lcd, Lock, Stage, Tabs, Tray } from './ui'
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -168,6 +169,17 @@ function Lobby({ pot, busy, run, say }: Props) {
   const even = pot.members.every((m) => (weights[m.address] ?? 1) === 1)
   const link = location.href
 
+  // An empty, whole pot waits while the lobby fills.
+  useEffect(
+    () =>
+      withDirector((director) => {
+        director.setBalance(null)
+        director.setProgress(0)
+        director.setRepairs(0)
+      }),
+    [],
+  )
+
   const join = () =>
     run('Joining', async () => {
       const key = await myKey(name.trim() || 'Friend', browserKey)
@@ -315,6 +327,8 @@ function Open({ pot, busy, run, say }: Props) {
     wasOpen.current = new Set(open.map((p) => p.id))
     if (!done) return
     setLanded(done.id)
+    const paid = done.kind === 'pay' ? Number((done.detail as PayDetail).amount) : 0
+    withDirector((director) => director.land(paid))
     const timer = setTimeout(() => setLanded(null), 3200)
     return () => clearTimeout(timer)
   }, [pot.proposals, open])
@@ -395,6 +409,25 @@ function Open({ pot, busy, run, say }: Props) {
 
   const weightOf = (p: Proposal) =>
     p.approvals.reduce((sum, a) => sum + (active.find((m) => same(m.address, a))?.weight ?? 0), 0)
+
+  // The 3D pot follows the pot's state: coins for the balance, cracks for the
+  // approvals so far, one gold seam for each proposal that has landed.
+  const dollars = pot.balance == null ? null : Number(BigInt(pot.balance)) / 1e6
+  const progress = focus ? weightOf(focus) / pot.threshold : 0
+  const first = useRef(true)
+  useEffect(() => {
+    const instant = first.current
+    first.current = false
+    withDirector((director) => director.setBalance(dollars, instant))
+  }, [dollars])
+  useEffect(() => {
+    if (!landed) withDirector((director) => director.setProgress(progress))
+  }, [progress, landed])
+  useEffect(() => {
+    const repairs = pot.proposals.filter((p) => p.status === 'sent').length
+    withDirector((director) => director.setRepairs(repairs))
+    // Only at first sight of the pot: later repairs are shown as they happen.
+  }, [pot.id])
 
   const status = busy
     ? busy

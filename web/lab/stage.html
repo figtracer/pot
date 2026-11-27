@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- Lab page for the stage: placeholder pot and coins, with buttons for each stage call. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>stage lab</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #141617;
+        color: #ecebe2;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      #holder {
+        position: fixed;
+        inset: 0;
+      }
+      #bar {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 70vw;
+      }
+      button {
+        background: #454b3f;
+        color: #e4edc2;
+        border: 0;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      #info {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="holder"><canvas id="stage"></canvas></div>
+    <div id="bar"></div>
+    <div id="info"></div>
+    <script type="module" src="./stage.ts"></script>
+  </body>
+</html>

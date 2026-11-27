@@ -50,6 +50,14 @@ stay the same.
   on Cloudflare Workers with the store in one Durable Object.
 - `web/` is the client: `keys.ts` holds the keys and everything that signs,
   `PotPage.tsx` the lobby and the pot, `ui.tsx` the device's parts.
+- `web/src/scene/` is the 3D pot. `types.ts` is the contract between its
+  parts: `stage.ts` (renderer, light, camera), `vessel.ts` (the ceramic pot, its
+  cracks, shards and gold repair), `physics.ts` and `coins.ts` (Rapier bodies
+  and the coins). `director.ts` turns pot state into what the scene does:
+  balance to coins, approvals to cracks, a landed proposal to a break and a
+  repair. The scene loads after the page and the app works without it.
+  `web/lab/` holds a test page for each part, and `/?smash` breaks the pot by
+  itself in development.
 - `shared/` holds the types and the bigint-safe JSON that both sides use.
 - `test/flow.test.ts` drives the server on testnet with headless keys.
 

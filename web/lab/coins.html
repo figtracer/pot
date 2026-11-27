@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- A lab page for the coins and the physics world, apart from the real scene. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pot lab: coins</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #141617;
+        color: #ecebe2;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #panel {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 560px;
+      }
+      button {
+        background: #232421;
+        color: #e4edc2;
+        border: 1px solid #b4bfab55;
+        border-radius: 6px;
+        padding: 5px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      #info {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        color: #b4bfab;
+        white-space: pre;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="panel"></div>
+    <div id="info"></div>
+    <script type="module" src="./coins.ts"></script>
+  </body>
+</html>

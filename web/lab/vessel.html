@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Lab page for the vessel: the pot alone, with buttons for each vessel call. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>vessel lab</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #141617;
+        color: #ecebe2;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #bar {
+        position: fixed;
+        left: 12px;
+        top: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 80vw;
+      }
+      button {
+        background: #454b3f;
+        color: #e4edc2;
+        border: 0;
+        border-radius: 6px;
+        padding: 6px 10px;
+        font: inherit;
+        cursor: pointer;
+      }
+      #info {
+        position: fixed;
+        left: 12px;
+        bottom: 12px;
+        opacity: 0.7;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="bar"></div>
+    <div id="info"></div>
+    <script type="module" src="./vessel.ts"></script>
+  </body>
+</html>

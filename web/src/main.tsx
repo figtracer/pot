@@ -1,7 +1,8 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Home } from './Home'
 import { PotPage } from './PotPage'
+import { SceneCanvas } from './Scene'
 import './styles.css'
 
 export type Shell = {
@@ -44,6 +45,7 @@ function App() {
 
   return (
     <>
+      <SceneCanvas play={!potId} />
       {potId ? <PotPage key={potId} id={potId} {...shell} /> : <Home {...shell} />}
       {toast ? (
         <div className="toast" role="status" onClick={() => setToast(null)}>
@@ -54,8 +56,4 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
+createRoot(document.getElementById('root')!).render(<App />)

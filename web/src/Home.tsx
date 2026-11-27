@@ -1,10 +1,11 @@
 // The first screen: open a pot with friends, try one alone, or come back
 // to a pot with a passkey.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, known, remember } from './api'
 import { asMember, createLocal, createPasskey, findPasskey, passkeysWork, self } from './keys'
 import type { Shell } from './main'
+import { withDirector } from './Scene'
 import { Device, Key, Lcd, Lock, Stage, Tray } from './ui'
 
 export function Home({ go, say }: Shell) {
@@ -14,6 +15,17 @@ export function Home({ go, say }: Shell) {
   const [busy, setBusy] = useState<string | null>(null)
   const [browserKey, setBrowserKey] = useState(!passkeysWork())
   const pots = known()
+
+  // A show pot to play with: tap it three times and it breaks.
+  useEffect(
+    () =>
+      withDirector((director) => {
+        director.setBalance(2500, true)
+        director.setRepairs(2)
+        director.setProgress(0)
+      }),
+    [],
+  )
 
   /** The key for the person at this browser, made on first use. */
   async function myKey(fallbackName: string) {
