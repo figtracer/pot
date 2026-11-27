@@ -4,7 +4,7 @@
 
 **A group chat with a bank account.**
 
-[Quick start](#quick-start) | [How it works](#how-it-works) | [Design](docs/design.md) | [Roadmap](docs/design.md#roadmap)
+[Website](https://pot.figtracer.com) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Design](docs/design.md) | [Roadmap](docs/design.md#roadmap)
 
 <img src="docs/assets/pot.jpg" width="720" alt="A pot with one of two keys turned on a 48 dollar payment">
 
@@ -17,7 +17,8 @@ Pot is shared money for a group of people, built on Tempo
 Each member joins with a passkey, and a payment runs only when enough members
 approve it. No seed phrase, no hardware wallet and no contract.
 
-> Pot is a prototype and runs on Tempo testnet only, with play money.
+> Pot is a prototype and runs on Tempo testnet only, with play money. Try it at
+> [pot.figtracer.com](https://pot.figtracer.com).
 
 ## Highlights
 
@@ -96,7 +97,7 @@ the server. Before that, the saved configuration is the only record. See
 | Path | |
 | --- | :---: |
 | Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
-| The same flow on the Workers build, run locally with `wrangler dev` | Yes |
+| The same flow on the deployed site | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
 | Two people on two devices at the same time | No |
