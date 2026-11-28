@@ -24,6 +24,8 @@ export type PayDetail = {
   token?: Address
   // Set when the payment is a bounty's payout.
   bounty?: string
+  // Who asked for it in the pot's chat, when the bot made the request.
+  asker?: string
 }
 
 /** Someone's answer to a bounty: who they are, where to pay them, and their work. */
@@ -80,6 +82,8 @@ export type Pot = {
   color: string
   // A `bounty` pot shows its bounties to anyone with the link.
   kind: 'group' | 'bounty'
+  // The title of the Telegram chat this pot lives in, or null.
+  chat: string | null
   bounties: Bounty[]
   members: Member[]
   proposals: Proposal[]

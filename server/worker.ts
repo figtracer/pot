@@ -5,10 +5,17 @@
 import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
 import { createApi, type Db, schema } from './app'
+import { claude } from './brain'
+import { telegram } from './telegram'
 
 type Env = {
   STORE: DurableObjectNamespace<PotStore>
   ASSETS: Fetcher
+  // The bot runs when its token and its secret are set as secrets.
+  TELEGRAM_TOKEN?: string
+  TELEGRAM_SECRET?: string
+  ANTHROPIC_API_KEY?: string
+  POT_ORIGIN?: string
 }
 
 export class PotStore extends DurableObject<Env> {
@@ -24,7 +31,16 @@ export class PotStore extends DurableObject<Env> {
       get: (query, ...params) => (sql.exec(query, ...bind(params)).toArray()[0] ?? null) as never,
       run: (query, ...params) => void sql.exec(query, ...bind(params)),
     }
-    this.app = new Hono().route('/api', createApi(db))
+    const bot =
+      env.TELEGRAM_TOKEN && env.TELEGRAM_SECRET
+        ? {
+            origin: env.POT_ORIGIN ?? 'https://pot.figtracer.com',
+            secret: env.TELEGRAM_SECRET,
+            telegram: telegram(env.TELEGRAM_TOKEN),
+            brain: env.ANTHROPIC_API_KEY ? claude(env.ANTHROPIC_API_KEY) : undefined,
+          }
+        : undefined
+    this.app = new Hono().route('/api', createApi(db, { bot }))
   }
 
   override fetch(request: Request) {

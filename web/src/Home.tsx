@@ -20,6 +20,21 @@ export function Home({ go, say }: Shell) {
   const [opening, setOpening] = useState(false)
   const pots = known()
 
+  // A setup link from a Telegram chat: the pot made here will live in that chat.
+  const chat = new URLSearchParams(location.search).get('chat')
+  const [chatTitle, setChatTitle] = useState<string | null>(null)
+  useEffect(() => {
+    if (!chat) return
+    api<{ title: string }>(`/chats/${chat}`).then(
+      ({ title }) => {
+        setChatTitle(title)
+        setPot(title.slice(0, 32))
+        setOpening(true)
+      },
+      (error) => say(error),
+    )
+  }, [chat, say])
+
   // A new pot: empty and unbroken. It wears the colour picked for the next pot.
   useEffect(
     () =>
@@ -59,6 +74,7 @@ export function Home({ go, say }: Shell) {
         name: title,
         color,
         kind,
+        chat: chatTitle ? chat : undefined,
         member: asMember(key),
       })
       remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
@@ -147,6 +163,20 @@ export function Home({ go, say }: Shell) {
                   <span className="item-main">{p.name}</span>
                   <span className="item-side">open ›</span>
                 </button>
+                {chatTitle && me ? (
+                  <button
+                    className="quiet"
+                    disabled={Boolean(busy)}
+                    onClick={() =>
+                      run('Connecting…', async () => {
+                        await api(`/pots/${p.id}/chat`, { chat, by: me.address })
+                        go(`/p/${p.id}`)
+                      })
+                    }
+                  >
+                    use this pot in {chatTitle}
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -161,6 +191,12 @@ export function Home({ go, say }: Shell) {
 
       {opening ? (
         <Sheet title="Open a pot" onClose={() => setOpening(false)}>
+          {chatTitle ? (
+            <p className="note">
+              This pot will live in the Telegram chat <b>{chatTitle}</b>. The chat sees every
+              request, and anyone there can ask the bot to pay someone.
+            </p>
+          ) : null}
           <Field
             label="Pot"
             autoFocus

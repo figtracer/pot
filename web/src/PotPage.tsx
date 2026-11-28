@@ -382,6 +382,16 @@ function Open({ pot, busy, run, say, go }: Props) {
   }, [landed])
 
   const focus = open.find((p) => p.id === picked) ?? open[0]
+
+  // The Approve button in the chat opens the pot on one request.
+  const linked = useRef(new URLSearchParams(location.search).get('request'))
+  useEffect(() => {
+    const id = linked.current
+    if (!id || !open.some((p) => p.id === id)) return
+    linked.current = null
+    setPicked(id)
+    document.getElementById(`request-${id}`)?.scrollIntoView({ block: 'center' })
+  }, [open])
   const who = (address: string) => pot.members.find((m) => same(m.address, address))?.name
   const paying = currencyOf(token ?? pot.balances[0]?.token)
   const ready = /^\d{1,9}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0 && isAddress(to)
@@ -709,12 +719,15 @@ function Open({ pot, busy, run, say, go }: Props) {
               const detail = p.detail as PayDetail
               const left = voters.filter((k) => !approved(p, k.address))
               return (
-                <li key={p.id} className="request" data-focus={p === focus}>
+                <li key={p.id} id={`request-${p.id}`} className="request" data-focus={p === focus}>
                   <p className="request-title">{title(p)}</p>
                   <p className="request-meta">
                     {p.kind === 'pay' ? `${currencyOf(detail.token).symbol} · ` : ''}
                     {p.kind === 'pay' && detail.memo ? `${detail.memo} · ` : ''}
-                    asked by {who(p.by) ?? short(p.by)} · {ago(p.createdAt)}
+                    asked by{' '}
+                    {detail.asker
+                      ? `${detail.asker} in the chat`
+                      : (who(p.by) ?? short(p.by))} · {ago(p.createdAt)}
                   </p>
                   <div className="crew crew-small">
                     {active.map((m) => (
@@ -1037,9 +1050,39 @@ function Open({ pot, busy, run, say, go }: Props) {
             </div>
           ) : null}
           <Button onClick={() => copy(location.href, say, 'Invite link')}>Copy invite link</Button>
+          <Telegram chat={pot.chat} />
         </Sheet>
       ) : null}
     </Page>
+  )
+}
+
+/** Says which Telegram chat the pot lives in, or how to put it in one. */
+function Telegram({ chat }: { chat: string | null }) {
+  const [bot, setBot] = useState<string | null>(null)
+  useEffect(() => {
+    api<{ username: string | null }>('/telegram').then(
+      ({ username }) => setBot(username),
+      () => setBot(null),
+    )
+  }, [])
+
+  if (chat)
+    return (
+      <p className="fine">
+        This pot lives in the Telegram chat <b>{chat}</b>. Requests show there, and anyone in the
+        chat can ask the bot to pay someone.
+      </p>
+    )
+  if (!bot) return null
+  return (
+    <p className="fine">
+      To use this pot from Telegram, add{' '}
+      <a href={`https://t.me/${bot}?startgroup=pot`} target="_blank" rel="noreferrer">
+        @{bot}
+      </a>{' '}
+      to a group and send /pot there.
+    </p>
   )
 }
 

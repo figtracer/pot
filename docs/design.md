@@ -59,6 +59,7 @@ stay the same.
   repair. The scene loads after the page and the app works without it.
   `web/lab/` holds a test page for each part, and `/?smash` breaks the pot by
   itself in development.
+- `server/bot.ts`, `telegram.ts` and `brain.ts` are the Telegram bot.
 - `shared/money.ts` lists the currencies a pot can hold and the glazes it can
   wear. Both the server and the client read it.
 - `shared/` holds the types and the bigint-safe JSON that both sides use.
@@ -112,6 +113,29 @@ bounty is paid when that proposal lands and opens again if it is cancelled.
 
 Not built: holding back the money of open bounties, yield on idle money
 (Tempo's Earn vaults may serve), and collateral from the person who claims.
+
+## The bot
+
+`server/bot.ts` puts a pot in a Telegram chat. `telegram.ts` is the few Bot API
+calls it needs and `brain.ts` is one Claude call with tools, looped until it
+answers. The loop runs in the server, next to the store, because its tools read
+and write the pot.
+
+The bot holds no key. Its tools read the pot and make payment requests, and a
+request it makes is an ordinary proposal: its author is the pot's own address,
+it carries the name of the person who asked, and it needs the same approvals.
+So a message that tricks the bot can at most post a request the members then
+see and refuse.
+
+A chat is tied to a pot by a setup link the bot posts. The link holds a random
+token that lasts a week. One chat has one pot.
+
+Text said to the bot goes to the Claude API. The bot reads only messages that
+are addressed to it: a command, a mention or a reply.
+
+Not built: real purchases. The paid services an agent can buy from take real
+money on mainnet, where configurable accounts arrive on December 8, 2026. Until
+then `request_purchase` pays a stand-in address and says so.
 
 ## Open questions
 

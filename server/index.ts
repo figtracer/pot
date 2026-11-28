@@ -6,6 +6,8 @@ import { existsSync } from 'node:fs'
 import { Hono } from 'hono'
 import { serveStatic } from 'hono/bun'
 import { createApi, type Db, schema } from './app'
+import { claude } from './brain'
+import { telegram } from './telegram'
 
 const sqlite = new Database(process.env.POT_DB ?? 'pot.sqlite', { create: true })
 sqlite.exec('PRAGMA journal_mode = WAL;')
@@ -19,7 +21,19 @@ const db: Db = {
 }
 
 const app = new Hono()
-app.route('/api', createApi(db))
+// The bot runs when its token and its secret are in the environment.
+const { TELEGRAM_TOKEN, TELEGRAM_SECRET, ANTHROPIC_API_KEY, POT_ORIGIN } = process.env
+const bot =
+  TELEGRAM_TOKEN && TELEGRAM_SECRET
+    ? {
+        origin: POT_ORIGIN ?? 'http://localhost:5173',
+        secret: TELEGRAM_SECRET,
+        telegram: telegram(TELEGRAM_TOKEN),
+        brain: ANTHROPIC_API_KEY ? claude(ANTHROPIC_API_KEY) : undefined,
+      }
+    : undefined
+
+app.route('/api', createApi(db, { bot }))
 
 // The same process serves the built web client when it exists.
 if (existsSync('web/dist')) {

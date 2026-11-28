@@ -29,6 +29,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - A pot holds several currencies at once, and each payment picks one.
 - A pot can be a bounty board. Its members post bounties, anyone with the link
   claims one with a link to their work, and the members approve the payout.
+- A pot can live in a Telegram chat. The chat sees every request, and anyone
+  there can ask the bot in plain words to pay someone. The bot holds no key: it
+  can only ask, and the members still approve on their own devices.
 - You can have many pots. Each has its own colour, which every member sees.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is mended,
@@ -61,7 +64,34 @@ bun run deploy                   # Cloudflare Workers, store in a Durable Object
 ```
 
 `bun test` drives the server through a pot's whole life on testnet: payments in
-two currencies, a new member, a removed one, and a bounty from post to payout.
+two currencies, a new member, a removed one, a bounty from post to payout, and a
+chat that sets up a pot and pays through the bot (with a recorded Telegram and a
+scripted model).
+
+## The Telegram bot
+
+Add the bot to a group and send `/pot`. It posts a link to set up the chat's
+pot. After that:
+
+```text
+Ana:  @potbot pay Bruno back 20 for dinner
+Pot:  Pay $20.00 alphaUSD to Bruno
+      dinner · asked by Ana
+      □□ 0 of 2 approved            [ Approve ]
+```
+
+Each approval edits that message, and the last one pays. To run the bot, set
+three secrets and call the setup route once:
+
+```sh
+bunx wrangler secret put TELEGRAM_TOKEN      # from BotFather
+bunx wrangler secret put ANTHROPIC_API_KEY   # the bot's model; without it the bot only reports
+bunx wrangler secret put TELEGRAM_SECRET     # any long random string
+curl -X POST https://your.host/api/telegram/setup -H "x-pot-secret: $TELEGRAM_SECRET"
+```
+
+On the test network a purchase pays a stand-in address and the chat is told that
+nothing real was bought.
 
 ## How it works
 

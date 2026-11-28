@@ -35,3 +35,4 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 pot.sqlite*
 web/dist
 .wrangler
+.dev.vars

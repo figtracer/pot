@@ -12,6 +12,7 @@
     "fmt": "prettier --write server shared web/src test spike"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "@dimforge/rapier3d-compat": "^0.21.0",
     "hono": "^4",
     "react": "^19",

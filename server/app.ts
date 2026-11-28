@@ -20,7 +20,9 @@ import type {
   Pot,
   Proposal,
 } from '../shared/types'
+import { type BotOptions, createBot } from './bot'
 import * as chain from './chain'
+import { escape } from './telegram'
 
 /** The SQLite calls the API needs. Parameters bind to `?` in order. */
 export type Db = {
@@ -57,6 +59,19 @@ export const schema = `
     id TEXT PRIMARY KEY, bounty_id TEXT NOT NULL, name TEXT NOT NULL, address TEXT NOT NULL,
     link TEXT NOT NULL, created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS chats (
+    chat_id TEXT PRIMARY KEY, pot_id TEXT NOT NULL, title TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS chat_invites (
+    token TEXT PRIMARY KEY, chat_id TEXT NOT NULL, title TEXT NOT NULL, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS chat_posts (
+    proposal_id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, message_id INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS chat_log (
+    chat_id TEXT NOT NULL, at INTEGER NOT NULL, who TEXT NOT NULL, text TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS approvals (
     proposal_id TEXT NOT NULL, address TEXT NOT NULL, signature TEXT NOT NULL,
     PRIMARY KEY (proposal_id, address)
@@ -113,8 +128,8 @@ const text = (value: unknown, max: number) => {
 
 const same = (a: string, b: string) => isAddressEqual(a as Address, b as Address)
 
-/** Builds the API over one store. */
-export function createApi(db: Db) {
+/** Builds the API over one store. With `bot`, the pots can live in Telegram chats. */
+export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
   // Stores made before pots had a colour or a kind gain the columns here.
   for (const column of [
     "color TEXT NOT NULL DEFAULT 'cream'",
@@ -272,6 +287,7 @@ export function createApi(db: Db) {
       color: row.color ?? 'cream',
       kind: row.kind ?? 'group',
       bounties: bountiesOf(potId),
+      chat: bot?.chat(potId) ?? null,
       members: memberRows(potId)
         .filter((m) => m.status !== 'removed')
         .map(({ address, name, weight, status, kind }) => ({
@@ -288,7 +304,7 @@ export function createApi(db: Db) {
         status: p.status,
         by: p.by,
         approvals: (
-          db.all('SELECT address FROM approvals WHERE proposal_id = ?', p.id) as {
+          db.all('SELECT address FROM approvals WHERE proposal_id = ? ORDER BY rowid', p.id) as {
             address: Address
           }[]
         ).map((a) => a.address),
@@ -443,6 +459,18 @@ export function createApi(db: Db) {
     )
   }
 
+  // The bot can only ask. A request it makes carries the pot's own address as
+  // its author and the name of the person who asked in the chat.
+  const bot = options.bot
+    ? createBot(db, options.bot, {
+        view,
+        request: (potId, body, asker) => {
+          const row = potRow(potId)
+          return propose(row, body, row.address ?? ('0x' as Address), asker)
+        },
+      })
+    : null
+
   const api = new Hono()
 
   api.onError((error, c) => {
@@ -473,6 +501,8 @@ export function createApi(db: Db) {
       body.kind === 'bounty' ? 'bounty' : 'group',
     )
     addMember(potId, newMember(body.member ?? {}), 'active')
+    // A pot opened from a chat's setup link lives in that chat.
+    if (typeof body.chat === 'string') await bot?.connect(body.chat, potId)
     return c.json({ id: potId, creatorToken })
   })
 
@@ -502,6 +532,10 @@ export function createApi(db: Db) {
       throw new Refusal('The pot is full.', 409)
     db.run('DELETE FROM members WHERE pot_id = ? AND address = ?', row.id, member.address)
     addMember(row.id, member, row.status === 'lobby' ? 'active' : 'pending')
+    await bot?.say(
+      row.id,
+      `${escape(member.name)} ${row.status === 'lobby' ? 'joined the pot.' : 'asked to join the pot.'}`,
+    )
     return c.json(await view(row.id))
   })
 
@@ -534,6 +568,10 @@ export function createApi(db: Db) {
         row.id,
         owner.owner,
       )
+    await bot?.say(
+      row.id,
+      `The pot is open. ${threshold} of you must approve a payment. Put money in, then ask me to pay someone.`,
+    )
     return c.json(await view(row.id))
   })
 
@@ -543,20 +581,17 @@ export function createApi(db: Db) {
     if (!row.address) throw new Refusal('Close the lobby first.', 409)
     limit(`fund:${row.id}`, 8, 60_000)
     await chain.fund(row.address)
+    await bot?.say(row.id, 'Test money went into the pot.')
     balances.delete(row.address)
     return c.json(await view(row.id))
   })
 
-  // Prepares one request for the members to approve.
-  api.post('/pots/:id/proposals', async (c) => {
-    const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
+  /** Prepares one request for the members to approve, and returns its id. */
+  async function propose(row: PotRow, body: any, by: Address, asker?: string) {
     if (row.status !== 'open' || !row.address || !row.config)
       throw new Refusal('Close the lobby first.', 409)
     limit(`propose:${row.id}`, 30, 600_000)
     const members = memberRows(row.id)
-    const by = members.find((m) => m.status === 'active' && same(m.address, body.by ?? '0x'))
-    if (!by) throw new Refusal('Only members can propose.', 403)
     const saved = JSON.parse(row.config) as chain.SavedConfig
     const owners = ownersOf(row)
     const name = (address: string) =>
@@ -600,6 +635,7 @@ export function createApi(db: Db) {
           memo: String(body.memo ?? '').slice(0, 60),
           token: currency.token,
           ...(bounty ? { bounty: bounty.id } : {}),
+          ...(asker ? { asker } : {}),
         }
         wire = await chain.preparePayment(row.address, saved, body.to, body.amount, currency.token)
       } else {
@@ -656,9 +692,21 @@ export function createApi(db: Db) {
       kind,
       JSON.stringify(detail),
       wire,
-      by.address,
+      by,
       Date.now(),
     )
+    return proposalId
+  }
+
+  // A member asks the group for a payment or a change. It shows in the pot's chat too.
+  api.post('/pots/:id/proposals', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = await c.req.json()
+    const by = active(row.id).find((m) => same(m.address, body.by ?? '0x'))
+    if (!by) throw new Refusal('Only members can propose.', 403)
+    // The request is made first: with no bot, `bot?.show(...)` would not run its argument.
+    const proposalId = await propose(row, body, by.address)
+    await bot?.show(proposalId)
     return c.json(await view(row.id))
   })
 
@@ -683,6 +731,7 @@ export function createApi(db: Db) {
       body.signature,
     )
     await settle(proposal.id)
+    await bot?.show(proposal.id)
     return c.json(await view(row.id))
   })
 
@@ -699,6 +748,7 @@ export function createApi(db: Db) {
       "UPDATE proposals SET status = 'void', error = 'Cancelled.' WHERE id = ? AND status = 'open'",
       proposal.id,
     )
+    await bot?.show(proposal.id)
     return c.json(await view(proposal.pot_id))
   })
 
@@ -722,6 +772,10 @@ export function createApi(db: Db) {
       currency.token,
       by.address,
       Date.now(),
+    )
+    await bot?.say(
+      row.id,
+      `New bounty: <b>${escape(text(body.title, 80))}</b>, $${amountOf(body.amount)}.`,
     )
     return c.json(await view(row.id))
   })
@@ -750,6 +804,10 @@ export function createApi(db: Db) {
       link(body.link, true),
       Date.now(),
     )
+    await bot?.say(
+      bounty.pot_id,
+      `${escape(text(body.name, 24))} claimed <b>${escape(bounty.title)}</b>.`,
+    )
     return c.json(await view(bounty.pot_id))
   })
 
@@ -765,6 +823,53 @@ export function createApi(db: Db) {
       throw new Refusal('Only members can close a bounty.', 403)
     db.run("UPDATE bounties SET status = 'closed' WHERE id = ? AND status = 'open'", bounty.id)
     return c.json(await view(bounty.pot_id))
+  })
+
+  // The chat a setup link was made for, so the web app can say whose pot it is.
+  api.get('/chats/:token', (c) => {
+    const invite = bot?.invite(c.req.param('token'))
+    if (!invite) throw new Refusal('This link is old. Send /pot in the chat for a new one.', 404)
+    return c.json({ title: invite.title })
+  })
+
+  // Puts a pot that already exists into a chat. Any member can.
+  api.post('/pots/:id/chat', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = await c.req.json()
+    if (!active(row.id).some((m) => same(m.address, body.by ?? '0x')))
+      throw new Refusal('Only members can put the pot in a chat.', 403)
+    if (!(await bot?.connect(String(body.chat ?? ''), row.id)))
+      throw new Refusal('This link is old. Send /pot in the chat for a new one.', 404)
+    return c.json(await view(row.id))
+  })
+
+  const setting = (key: string) =>
+    (db.get('SELECT value FROM settings WHERE key = ?', key) as { value: string } | null)?.value
+
+  // The bot's name, so the web app can say how to add it to a chat.
+  api.get('/telegram', (c) => c.json({ username: (bot && setting('bot')) || null }))
+
+  // Telegram calls this for each message the bot can see.
+  api.post('/telegram/hook', async (c) => {
+    if (!bot || c.req.header('x-telegram-bot-api-secret-token') !== options.bot!.secret)
+      throw new Refusal('Not for you.', 403)
+    // Telegram sends an update again if it gets an error, so every failure is swallowed here.
+    await bot
+      .update(await c.req.json(), setting('bot') ?? '')
+      .catch((error) => console.error(error))
+    return c.json({ ok: true })
+  })
+
+  // Run once after a deploy: points Telegram at this server.
+  api.post('/telegram/setup', async (c) => {
+    if (!bot || c.req.header('x-pot-secret') !== options.bot!.secret)
+      throw new Refusal('Not for you.', 403)
+    const username = await options.bot!.telegram.setup(
+      `${options.bot!.origin}/api/telegram/hook`,
+      options.bot!.secret,
+    )
+    db.run('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', 'bot', username)
+    return c.json({ username })
   })
 
   // Finds the public key and pots of a passkey, so a member can sign in on a new device.
