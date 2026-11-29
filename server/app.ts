@@ -21,6 +21,7 @@ import type {
   Proposal,
 } from '../shared/types'
 import { type BotOptions, createBot } from './bot'
+import { cardOf } from './card'
 import * as chain from './chain'
 import { escape } from './telegram'
 
@@ -507,6 +508,11 @@ export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
   })
 
   api.get('/pots/:id', async (c) => c.json(await view(c.req.param('id'))))
+
+  // The preview of a pot's link, or of a link to one of its requests.
+  api.get('/pots/:id/card', async (c) =>
+    c.json(cardOf(await view(c.req.param('id')), c.req.query('request'))),
+  )
 
   // Changes the pot's glaze. It is only how the pot looks, so any member may do it.
   api.post('/pots/:id/color', async (c) => {

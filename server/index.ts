@@ -7,6 +7,7 @@ import { Hono } from 'hono'
 import { serveStatic } from 'hono/bun'
 import { createApi, type Db, schema } from './app'
 import { claude } from './brain'
+import { type Card, withCard } from './card'
 import { telegram } from './telegram'
 
 const sqlite = new Database(process.env.POT_DB ?? 'pot.sqlite', { create: true })
@@ -37,6 +38,15 @@ app.route('/api', createApi(db, { bot }))
 
 // The same process serves the built web client when it exists.
 if (existsSync('web/dist')) {
+  // A pot's page carries its preview, so a pasted link shows what it is about.
+  app.get('/p/:id', async (c) => {
+    const html = await Bun.file('web/dist/index.html').text()
+    const { search } = new URL(c.req.url)
+    const card = await Promise.resolve(
+      app.request(`/api/pots/${c.req.param('id')}/card${search}`),
+    ).then((response) => (response.ok ? (response.json() as Promise<Card>) : null))
+    return c.html(card ? withCard(html, card, c.req.url) : html)
+  })
   app.use('/*', serveStatic({ root: 'web/dist' }))
   app.get('*', serveStatic({ path: 'web/dist/index.html' }))
 }

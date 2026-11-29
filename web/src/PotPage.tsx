@@ -110,6 +110,19 @@ function copy(text: string, say: Shell['say'], what: string) {
   )
 }
 
+/**
+ * Hands a link to the phone's share sheet, so it can go to any chat. Where
+ * there is no share sheet, as on most desktops, the link is copied.
+ */
+function share(url: string, text: string, say: Shell['say']) {
+  if (navigator.share) navigator.share({ text, url }).catch(() => {})
+  else copy(url, say, 'Link')
+}
+
+/** A link that opens WhatsApp with the message ready to send to a chat. */
+const whatsapp = (url: string, text: string) =>
+  `https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`
+
 /** A sheet that asks a newcomer for a name and makes their key. */
 function JoinSheet({
   title,
@@ -256,7 +269,7 @@ function Lobby({ pot, busy, run, say, go }: Props) {
       <ol className="steps steps-do">
         <Step n={1} done={pot.members.length > 1} title="Invite your friends">
           <p>Send them this page's link. They join with Face ID or Touch ID.</p>
-          <button className="chip" onClick={() => copy(link, say, 'Invite link')}>
+          <button className="chip" onClick={() => share(link, `Join our pot “${pot.name}”`, say)}>
             Copy invite link
           </button>
         </Step>
@@ -463,6 +476,9 @@ function Open({ pot, busy, run, say, go }: Props) {
     return `Pay $${sum} to ${who(detail.to) ?? short(detail.to)}`
   }
 
+  /** The link that opens the pot on one request, with its own preview in a chat. */
+  const requestLink = (p: Proposal) => `${location.origin}/p/${pot.id}?request=${p.id}`
+
   const weightOf = (p: Proposal) =>
     p.approvals.reduce((sum, a) => sum + (active.find((m) => same(m.address, a))?.weight ?? 0), 0)
 
@@ -543,7 +559,9 @@ function Open({ pot, busy, run, say, go }: Props) {
           <Action
             sign="invite"
             label="Invite"
-            onClick={() => copy(location.href, say, 'Invite link')}
+            onClick={() =>
+              share(`${location.origin}/p/${pot.id}`, `Join our pot “${pot.name}”`, say)
+            }
           />
           <Action
             sign="members"
@@ -748,6 +766,20 @@ function Open({ pot, busy, run, say, go }: Props) {
                         {k.self ? 'Approve' : `Approve as ${k.name}`}
                       </button>
                     ))}
+                    <button
+                      className="chip"
+                      onClick={() => share(requestLink(p), `Approve: ${title(p)}`, say)}
+                    >
+                      Share
+                    </button>
+                    <a
+                      className="chip"
+                      href={whatsapp(requestLink(p), `Approve: ${title(p)}`)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      WhatsApp
+                    </a>
                     {!left.length ? (
                       <span className="request-wait">Waiting for the others.</span>
                     ) : null}
@@ -1049,7 +1081,13 @@ function Open({ pot, busy, run, say, go }: Props) {
               <Swatches value={pot.color} onPick={paint} />
             </div>
           ) : null}
-          <Button onClick={() => copy(location.href, say, 'Invite link')}>Copy invite link</Button>
+          <Button
+            onClick={() =>
+              share(`${location.origin}/p/${pot.id}`, `Join our pot “${pot.name}”`, say)
+            }
+          >
+            Copy invite link
+          </Button>
           <Telegram chat={pot.chat} />
         </Sheet>
       ) : null}

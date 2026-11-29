@@ -6,6 +6,7 @@ import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
 import { createApi, type Db, schema } from './app'
 import { claude } from './brain'
+import { type Card, withCard } from './card'
 import { telegram } from './telegram'
 
 type Env = {
@@ -51,9 +52,22 @@ export class PotStore extends DurableObject<Env> {
 }
 
 export default {
-  fetch(request: Request, env: Env) {
-    if (new URL(request.url).pathname.startsWith('/api/'))
-      return env.STORE.get(env.STORE.idFromName('pots')).fetch(request)
-    return env.ASSETS.fetch(request)
+  async fetch(request: Request, env: Env) {
+    const url = new URL(request.url)
+    const store = env.STORE.get(env.STORE.idFromName('pots'))
+    if (url.pathname.startsWith('/api/')) return store.fetch(request)
+
+    // A pot's page carries its preview, so a pasted link shows what it is about.
+    const pot = url.pathname.match(/^\/p\/([a-z0-9]+)$/)?.[1]
+    if (!pot || request.method !== 'GET') return env.ASSETS.fetch(request)
+    const page = await env.ASSETS.fetch(request)
+    const card = await store
+      .fetch(new Request(`${url.origin}/api/pots/${pot}/card${url.search}`))
+      .then((response) => (response.ok ? (response.json() as Promise<Card>) : null))
+      .catch(() => null)
+    if (!card) return page
+    return new Response(withCard(await page.text(), card, request.url), {
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
+    })
   },
 }

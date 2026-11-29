@@ -5,9 +5,10 @@
 // still needs the members' approval on their own devices.
 
 import { currencies, currencyOf } from '../shared/money'
-import type { Address, ConfigDetail, PayDetail, Pot, Proposal } from '../shared/types'
+import type { PayDetail, Pot, Proposal } from '../shared/types'
 import type { Db } from './app'
 import type { Brain, ToolSpec } from './brain'
+import { describe, money, SHOP } from './card'
 import { type Button, escape, type Telegram } from './telegram'
 
 export type BotOptions = {
@@ -32,9 +33,6 @@ export type Core = {
   request(potId: string, body: Record<string, unknown>, asker: string): Promise<string>
 }
 
-/** Where a purchase is paid on testnet, in place of a real shop. */
-export const SHOP = '0x000000000000000000000000000000000000b07a' as Address
-
 type Update = {
   message?: {
     message_id: number
@@ -49,9 +47,6 @@ type Update = {
     new_chat_member: { status: string }
   }
 }
-
-const money = (amount: string) =>
-  Number(amount).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const alphabet = '23456789abcdefghjkmnpqrstuvwxyz'
 const token = () =>
@@ -210,17 +205,6 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
 
   const link = (potId: string, query = '') => `${origin}/p/${potId}${query}`
 
-  function describe(pot: Pot, proposal: Proposal) {
-    if (proposal.kind !== 'pay') return escape((proposal.detail as ConfigDetail).summary)
-    const detail = proposal.detail as PayDetail
-    const member = pot.members.find((m) => m.address.toLowerCase() === detail.to.toLowerCase())
-    const payee =
-      detail.to.toLowerCase() === SHOP.toLowerCase()
-        ? 'the shop'
-        : (member?.name ?? `${detail.to.slice(0, 6)}…${detail.to.slice(-4)}`)
-    return `Pay $${money(detail.amount)} ${currencyOf(detail.token).symbol} to ${escape(payee)}`
-  }
-
   /** The text and button of a request, as it stands now. */
   function render(pot: Pot, proposal: Proposal): { html: string; buttons: Button[] } {
     const detail = proposal.detail as PayDetail
@@ -237,7 +221,7 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
       )
       .filter(Boolean)
       .map((name) => escape(name!))
-    const lines = [`<b>${describe(pot, proposal)}</b>`]
+    const lines = [`<b>${escape(describe(pot, proposal))}</b>`]
     const note = [
       proposal.kind === 'pay' && detail.memo ? escape(detail.memo) : '',
       proposal.kind === 'pay' && detail.asker ? `asked by ${escape(detail.asker)}` : '',

@@ -138,6 +138,13 @@ Not built: real purchases. The paid services an agent can buy from take real
 money on mainnet, where configurable accounts arrive on December 8, 2026. Until
 then `request_purchase` pays a stand-in address and says so.
 
+## Links and previews
+
+WhatsApp has no free bot that joins an existing group, so there a pot travels
+as links. `server/card.ts` writes a title and a line of text for a pot or for one
+request, and both entries put them in the page's head for `/p/<id>`, where chat
+apps read them. The picture is one static image, `web/public/card.jpg`.
+
 ## Open questions
 
 - Members learn of a proposal from a link in their chat. Web push is not planned

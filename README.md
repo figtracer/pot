@@ -32,6 +32,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
   there can ask the bot in plain words to pay someone. The bot holds no key: it
   can only ask, and the members still approve on their own devices.
+- A pot works in any chat app through its links. A link to a pot or to one
+  request shows a preview with what it is about, and Share and WhatsApp buttons
+  send it to a group. No bot is needed there.
 - You can have many pots. Each has its own colour, which every member sees.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is mended,

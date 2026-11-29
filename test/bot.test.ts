@@ -8,7 +8,7 @@ import { expect, test } from 'bun:test'
 import { Hono } from 'hono'
 import { Account, createClient, P256 } from 'viem/tempo'
 import { createApi, type Db, schema } from '../server/app'
-import { SHOP } from '../server/bot'
+import { cardOf, SHOP, withCard } from '../server/card'
 import type { Brain } from '../server/brain'
 import type { Button, Telegram } from '../server/telegram'
 import type { Pot } from '../shared/types'
@@ -158,6 +158,22 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   expect(posted.html).toContain('<b>Pay $20.00 alphaUSD to Bruno</b>')
   expect(posted.html).toContain('□□ 0 of 2 approved')
   expect(posted.buttons[0]!.url).toBe(`https://pot.test/p/${id}?request=${request.id}`)
+  // A link to the request previews it in any chat app, WhatsApp included.
+  const card = await call<{ title: string; text: string }>(`/pots/${id}/card?request=${request.id}`)
+  expect(card).toEqual(cardOf(pot, request.id))
+  expect(card.title).toBe('Pay $20.00 alphaUSD to Bruno')
+  expect(card.text).toBe('dinner · Lisbon trip · 0 of 2 approved. Tap to approve.')
+  const page = withCard(
+    '<title>pot</title><meta name="description" content="x" />',
+    { title: 'Pay "A&B" <now>', text: card.text },
+    `https://pot.test/p/${id}?request=${request.id}`,
+  )
+  expect(page).toContain(
+    '<meta property="og:title" content="Pay &quot;A&amp;B&quot; &lt;now&gt;" />',
+  )
+  expect(page).toContain('<meta property="og:image" content="https://pot.test/card.jpg" />')
+  expect((await call<{ title: string }>(`/pots/${id}/card`)).title).toBe('Lisbon trip')
+
   // The request itself is the answer: the bot adds no chatter after it.
   expect(last()).toBe(posted)
 
