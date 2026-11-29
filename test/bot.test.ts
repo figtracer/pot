@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import { Hono } from 'hono'
 import { Account, createClient, P256 } from 'viem/tempo'
 import { createApi, type Db, schema } from '../server/app'
+import * as chain from '../server/chain'
 import { cardOf, SHOP, withCard } from '../server/card'
 import type { Brain } from '../server/brain'
 import type { Button, Telegram } from '../server/telegram'
@@ -54,9 +55,21 @@ const db: Db = {
   get: (sql, ...params) => sqlite.query(sql).get(...bind(params)) as never,
   run: (sql, ...params) => void sqlite.query(sql).run(...bind(params)),
 }
+// The first submission meets a node that answers with an error page, as the
+// testnet node sometimes does.
+let outages = 1
+const submit: typeof chain.submit = (...args) => {
+  if (outages-- > 0) throw new Error('<!DOCTYPE html><html>502 Bad Gateway</html>')
+  return chain.submit(...args)
+}
+
 const app = new Hono().route(
   '/api',
-  createApi(db, { bot: { origin: 'https://pot.test', secret, telegram: recorded, brain } }),
+  createApi(db, {
+    bot: { origin: 'https://pot.test', secret, telegram: recorded, brain },
+    submit,
+    retryMs: 100,
+  }),
 )
 
 async function call<T = Pot>(path: string, body?: unknown, headers: Record<string, string> = {}) {
@@ -180,11 +193,20 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   // Each approval updates the same message, and the last one pays.
   pot = await approve(pot, ana)
   expect(posted.html).toContain('■□ 1 of 2 approved: Ana')
+  // Tempo does not answer the first submission. The request stays open and is tried again.
   pot = await approve(pot, bruno)
+  expect(pot.proposals[0]).toMatchObject({
+    status: 'open',
+    error: 'Tempo did not answer. Trying again.',
+  })
+  for (let i = 0; i < 40 && pot.proposals[0]!.status === 'open'; i++) {
+    await new Promise((done) => setTimeout(done, 250))
+    pot = await call(`/pots/${id}`)
+  }
   expect(pot.proposals[0]!.status).toBe('sent')
   expect(posted.html).toContain('Paid. Approved by Ana, Bruno.')
   expect(posted.buttons[0]!.text).toBe('Receipt')
-  expect(posted.edits).toBe(2)
+  expect(posted.edits).toBe(3)
   const paid = await client.token.getBalance({ account: bruno.address, token })
   expect(paid.amount).toBe(20_000_000n)
 

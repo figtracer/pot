@@ -130,7 +130,16 @@ const text = (value: unknown, max: number) => {
 const same = (a: string, b: string) => isAddressEqual(a as Address, b as Address)
 
 /** Builds the API over one store. With `bot`, the pots can live in Telegram chats. */
-export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
+export function createApi(
+  db: Db,
+  options: {
+    bot?: BotOptions
+    /** Sends a prepared request to Tempo. Tests pass one that fails on purpose. */
+    submit?: typeof chain.submit
+    /** How long to wait before a submission is tried again. Default 4 seconds. */
+    retryMs?: number
+  } = {},
+) {
   // Stores made before pots had a colour or a kind gain the columns here.
   for (const column of [
     "color TEXT NOT NULL DEFAULT 'cream'",
@@ -271,6 +280,17 @@ export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
       potId,
     ) as ProposalRow[]
     const held = row.address ? await balancesOf(row.address) : null
+    // A proposal that waits on Tempo is tried again as its members look at the pot.
+    for (const p of proposals) {
+      if (sending.has(p.id)) continue
+      const tried = tries.get(p.id)
+      if (p.status !== 'open' || !tried || Date.now() - tried.at < (options.retryMs ?? 4000))
+        continue
+      tries.set(p.id, { ...tried, at: Date.now() })
+      void settle(p.id)
+        .then(() => bot?.show(p.id))
+        .catch((error) => console.error(error))
+    }
     syncBounties(potId)
     return {
       id: row.id,
@@ -375,6 +395,18 @@ export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
 
   const sending = new Set<string>()
 
+  // A submission can fail because Tempo's node did not answer, which says
+  // nothing about the request. Such a proposal stays open and is tried again.
+  const tries = new Map<string, { count: number; at: number }>()
+  const MAX_TRIES = 8
+  const unreachable = (message: string) =>
+    /<!DOCTYPE|<html|HTTP request failed|fetch failed|timed? ?out|\b50\d\b|\b429\b|ECONN|network/i.test(
+      message,
+    )
+  // Each request has its own nonce sequence, so a used nonce means it already landed.
+  const landed = (message: string) =>
+    /nonce too low|nonce.*(used|consumed)|already known/i.test(message)
+
   /** Submits a proposal once its approvals reach the threshold. */
   async function settle(proposalId: string) {
     if (sending.has(proposalId)) return
@@ -390,7 +422,7 @@ export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
 
     sending.add(proposalId)
     try {
-      const { hash, ok } = await chain.submit(
+      const { hash, ok } = await (options.submit ?? chain.submit)(
         row.address!,
         JSON.parse(row.config!),
         proposal.wire,
@@ -415,11 +447,28 @@ export function createApi(db: Db, options: { bot?: BotOptions } = {}) {
     } catch (error) {
       const message =
         (error as { shortMessage?: string; details?: string }).details ?? String(error)
-      db.run(
-        "UPDATE proposals SET status = 'failed', error = ? WHERE id = ?",
-        message.slice(0, 240),
-        proposalId,
-      )
+      const count = (tries.get(proposalId)?.count ?? 0) + 1
+      tries.set(proposalId, { count, at: Date.now() })
+      if (count > 1 && landed(message)) {
+        // An earlier try got through and only its answer was lost.
+        balances.delete(row.address!)
+        if (proposal.kind === 'config') applyUpdate(row, JSON.parse(proposal.detail))
+        db.run("UPDATE proposals SET status = 'sent', error = NULL WHERE id = ?", proposalId)
+      } else if (unreachable(message) && count < MAX_TRIES) {
+        db.run(
+          'UPDATE proposals SET error = ? WHERE id = ?',
+          'Tempo did not answer. Trying again.',
+          proposalId,
+        )
+      } else {
+        db.run(
+          "UPDATE proposals SET status = 'failed', error = ? WHERE id = ?",
+          unreachable(message)
+            ? 'Tempo did not answer after several tries.'
+            : message.slice(0, 240),
+          proposalId,
+        )
+      }
     } finally {
       sending.delete(proposalId)
     }

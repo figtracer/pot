@@ -49,7 +49,14 @@ function person(name: string) {
 async function approve(pot: Pot, who: ReturnType<typeof person>) {
   const proposal = pot.proposals.find((p) => p.status === 'open')!
   const signature = await client.signTransaction({ ...decode(proposal.wire!), account: who.key })
-  return call(`/proposals/${proposal.id}/approvals`, { address: who.address, signature })
+  const next = await call(`/proposals/${proposal.id}/approvals`, {
+    address: who.address,
+    signature,
+  })
+  // A submission that Tempo refuses says why, so a rare failure can be traced.
+  const after = next.proposals.find((p) => p.id === proposal.id)
+  if (after?.status === 'failed') throw new Error(`Tempo refused the proposal: ${after.error}`)
+  return next
 }
 
 test('a pot pays, gains a member and loses one', async () => {
