@@ -15,6 +15,8 @@ type Env = {
   TELEGRAM_TOKEN?: string
   TELEGRAM_SECRET?: string
   ANTHROPIC_API_KEY?: string
+  // Which Claude model reads requests, when a key is set.
+  POT_MODEL?: string
   POT_ORIGIN?: string
 }
 
@@ -37,7 +39,7 @@ export class PotStore extends DurableObject<Env> {
             origin: env.POT_ORIGIN ?? 'https://pot.figtracer.com',
             secret: env.TELEGRAM_SECRET,
             telegram: telegram(env.TELEGRAM_TOKEN),
-            brain: env.ANTHROPIC_API_KEY ? claude(env.ANTHROPIC_API_KEY) : undefined,
+            brain: env.ANTHROPIC_API_KEY ? claude(env.ANTHROPIC_API_KEY, env.POT_MODEL) : undefined,
           }
         : undefined
     this.app = new Hono().route('/api', createApi(db, { bot }))

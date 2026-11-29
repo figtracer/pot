@@ -29,7 +29,7 @@ const bot =
         origin: POT_ORIGIN ?? 'http://localhost:5173',
         secret: TELEGRAM_SECRET,
         telegram: telegram(TELEGRAM_TOKEN),
-        brain: ANTHROPIC_API_KEY ? claude(ANTHROPIC_API_KEY) : undefined,
+        brain: ANTHROPIC_API_KEY ? claude(ANTHROPIC_API_KEY, process.env.POT_MODEL) : undefined,
       }
     : undefined
 

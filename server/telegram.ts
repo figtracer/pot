@@ -61,7 +61,11 @@ export function telegram(token: string): Telegram {
       await call('setMyCommands', {
         commands: [
           { command: 'pot', description: 'Show this chat’s pot, or set one up' },
-          { command: 'ask', description: 'Ask the pot to do something' },
+          { command: 'pay', description: 'Ask the group to pay someone: /pay Bruno 20 for dinner' },
+          {
+            command: 'buy',
+            description: 'Ask the group to buy something: /buy 50 gift card for Ana',
+          },
         ],
       })
       const me = await call<{ username: string }>('getMe', {})

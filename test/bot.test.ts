@@ -145,10 +145,9 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   await say('where are we eating tonight?')
   expect(heard).toHaveLength(0)
 
-  // A request in plain words becomes a request the members approve.
-  script.push({ name: 'request_payment', input: { to: 'bruno', amount: '20', reason: 'dinner' } })
+  // A common request is read with no model, and becomes a request the members approve.
   await say('@potbot pay Bruno back 20 for dinner')
-  expect(heard[0]).toContain('Ana says to you: pay Bruno back 20 for dinner')
+  expect(heard).toHaveLength(0)
   pot = await call(`/pots/${id}`)
   const request = pot.proposals[0]!
   expect(request.detail).toMatchObject({ to: bruno.address, amount: '20', asker: 'Ana' })
@@ -159,7 +158,8 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   expect(posted.html).toContain('<b>Pay $20.00 alphaUSD to Bruno</b>')
   expect(posted.html).toContain('□□ 0 of 2 approved')
   expect(posted.buttons[0]!.url).toBe(`https://pot.test/p/${id}?request=${request.id}`)
-  expect(last().html).toBe('It is up for approval.')
+  // The request itself is the answer: the bot adds no chatter after it.
+  expect(last()).toBe(posted)
 
   // Each approval updates the same message, and the last one pays.
   pot = await approve(pot, ana)
@@ -172,9 +172,12 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   const paid = await client.token.getBalance({ account: bruno.address, token })
   expect(paid.amount).toBe(20_000_000n)
 
+  // A looser sentence goes to the model, which makes the request with a tool.
   // A purchase pays the stand-in shop, and the chat is told nothing real was bought.
   script.push({ name: 'request_purchase', input: { what: '$50 gift card for Ana', amount: '50' } })
-  await say('/ask get Ana a $50 gift card', 'Bruno')
+  await say('/ask it is Ana’s birthday on Friday, fifty on a gift card should do', 'Bruno')
+  expect(heard[0]).toContain('Bruno says to you: it is Ana’s birthday')
+  expect(last().html).toBe('It is up for approval.')
   pot = await call(`/pots/${id}`)
   expect(pot.proposals[0]!.detail).toMatchObject({ to: SHOP, asker: 'Bruno' })
   pot = await approve(pot, bruno)
@@ -182,9 +185,37 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   const bought = posts.find((p) => p.html.includes('the shop'))!
   expect(bought.html).toContain('nothing real was bought')
 
-  // A name the pot does not know is an error the model reads, not a payment.
-  script.push({ name: 'request_payment', input: { to: 'Zed', amount: '5', reason: 'x' } })
-  await say('@potbot pay Zed 5')
-  expect(last().html).toContain('Something went wrong')
+  // A name the pot does not know is said back to the chat, and nothing is requested.
+  await say('/pay Zed 5')
+  expect(last().html).toContain('Nobody in the pot is called "Zed"')
   expect((await call(`/pots/${id}`)).proposals).toHaveLength(2)
+
+  // With no model at all, the bot still takes the common requests and says what it can read.
+  const free = new Hono().route(
+    '/api',
+    createApi(db, { bot: { origin: 'https://pot.test', secret, telegram: recorded } }),
+  )
+  const tell = (text: string) =>
+    free.fetch(
+      new Request('http://pot.test/api/telegram/hook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+        body: JSON.stringify({
+          message: {
+            message_id: 1,
+            text,
+            chat: { id: chat, type: 'supergroup', title: 'Lisbon crew' },
+            from: { first_name: 'Ana' },
+          },
+        }),
+      }),
+    )
+  await tell('@potbot where should we go in December?')
+  expect(last().html).toContain('/pay Bruno 20 for dinner')
+  await tell('/buy 30 pizza')
+  expect((await call(`/pots/${id}`)).proposals[0]!.detail).toMatchObject({
+    to: SHOP,
+    memo: 'pizza',
+  })
+  expect(heard).toHaveLength(1)
 }, 120_000)

@@ -117,8 +117,9 @@ Not built: holding back the money of open bounties, yield on idle money
 ## The bot
 
 `server/bot.ts` puts a pot in a Telegram chat. `telegram.ts` is the few Bot API
-calls it needs and `brain.ts` is one Claude call with tools, looped until it
-answers. The loop runs in the server, next to the store, because its tools read
+calls it needs. The bot reads the common requests with a few patterns, so it
+runs with no model and no cost. `brain.ts` is optional: one Claude call with
+tools, looped until it answers, for sentences the patterns do not match. The loop runs in the server, next to the store, because its tools read
 and write the pot.
 
 The bot holds no key. Its tools read the pot and make payment requests, and a

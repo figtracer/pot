@@ -80,12 +80,18 @@ Pot:  Pay $20.00 alphaUSD to Bruno
       □□ 0 of 2 approved            [ Approve ]
 ```
 
-Each approval edits that message, and the last one pays. To run the bot, set
-three secrets and call the setup route once:
+Each approval edits that message, and the last one pays.
+
+The bot reads the common requests by itself, so it costs nothing to run:
+`/pay Bruno 20 for dinner`, `/buy 50 gift card for Ana`, `/pot`. A model is
+optional. With a Claude API key the bot also takes looser sentences, at most 40
+a day for each chat; `POT_MODEL` picks the model.
+
+To run the bot, set its secrets and call the setup route once:
 
 ```sh
 bunx wrangler secret put TELEGRAM_TOKEN      # from BotFather
-bunx wrangler secret put ANTHROPIC_API_KEY   # the bot's model; without it the bot only reports
+bunx wrangler secret put ANTHROPIC_API_KEY   # optional: lets the bot read looser sentences
 bunx wrangler secret put TELEGRAM_SECRET     # any long random string
 curl -X POST https://your.host/api/telegram/setup -H "x-pot-secret: $TELEGRAM_SECRET"
 ```

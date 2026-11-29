@@ -16,8 +16,13 @@ export type BotOptions = {
   /** The shared secret of the webhook and of the setup call. */
   secret: string
   telegram: Telegram
-  /** Absent when no model key is set: the bot then only reports and links. */
+  /**
+   * A model for requests the bot cannot read by itself. Without one the bot
+   * still takes the common requests, and costs nothing to run.
+   */
   brain?: Brain
+  /** How many times a day one chat may use the model. Default 40. */
+  dailyThoughts?: number
 }
 
 /** What the bot needs from the pot server. */
@@ -103,6 +108,80 @@ const tools: ToolSpec[] = [
     },
   },
 ]
+
+/** A request the bot can read by itself, with no model. */
+export type Parsed =
+  | { name: 'request_payment' | 'request_purchase'; input: Record<string, string> }
+  | { name: 'pot_status' }
+
+const AMOUNT = String.raw`\$?(\d+(?:[.,]\d{1,6})?)`
+const CURRENCY = `(?:\\s*(${currencies.map((c) => c.symbol).join('|')}))?`
+const FORMS: [RegExp, (m: RegExpMatchArray) => Parsed][] = [
+  // pay Bruno 20 for dinner, pay bruno back $12.50 betaUSD
+  [
+    new RegExp(
+      `^(?:pay|send|repay)\\s+(?:back\\s+)?(\\S+)\\s+(?:back\\s+)?${AMOUNT}${CURRENCY}\\s*(?:for\\s+)?(.*)$`,
+      'i',
+    ),
+    (m) => ({ name: 'request_payment', input: pay(m[1]!, m[2]!, m[3], m[4]) }),
+  ],
+  // pay 20 to Bruno for dinner
+  [
+    new RegExp(`^(?:pay|send)\\s+${AMOUNT}${CURRENCY}\\s+to\\s+(\\S+)\\s*(?:for\\s+)?(.*)$`, 'i'),
+    (m) => ({ name: 'request_payment', input: pay(m[3]!, m[1]!, m[2], m[4]) }),
+  ],
+  // buy 50 gift card for Ana
+  [
+    new RegExp(`^(?:buy|order|get)\\s+${AMOUNT}${CURRENCY}\\s+(?:of\\s+|on\\s+)?(.+)$`, 'i'),
+    (m) => ({ name: 'request_purchase', input: buy(m[3]!, m[1]!, m[2]) }),
+  ],
+  // buy a gift card for Ana for 50
+  [
+    new RegExp(`^(?:buy|order|get)\\s+(.+?)\\s+for\\s+${AMOUNT}${CURRENCY}$`, 'i'),
+    (m) => ({ name: 'request_purchase', input: buy(m[1]!, m[2]!, m[3]) }),
+  ],
+  [/^(?:status|balance|how much.*|what.*(?:have|left|hold).*)$/i, () => ({ name: 'pot_status' })],
+]
+
+const optional = (currency: string | undefined): Record<string, string> =>
+  currency ? { currency } : {}
+
+const pay = (
+  to: string,
+  amount: string,
+  currency: string | undefined,
+  reason: string | undefined,
+) => ({
+  to: to.replace(/^@/, ''),
+  amount: amount.replace(',', '.'),
+  reason: reason?.trim() || 'payment',
+  ...optional(currency),
+})
+
+const buy = (what: string, amount: string, currency: string | undefined) => ({
+  what: what.trim(),
+  amount: amount.replace(',', '.'),
+  ...optional(currency),
+})
+
+/**
+ * Reads the common requests without a model: "pay Bruno 20 for dinner",
+ * "buy 50 gift card for Ana". Returns null for anything else.
+ */
+export function parse(text: string): Parsed | null {
+  const said = text
+    .trim()
+    .replace(/^\//, '')
+    .replace(/[.!?]+$/, '')
+  for (const [form, read] of FORMS) {
+    const match = said.match(form)
+    if (match) return read(match)
+  }
+  return null
+}
+
+const HELP =
+  'I can read these:\n/pay Bruno 20 for dinner\n/buy 50 gift card for Ana\n/pot shows the balance.'
 
 const system = (
   pot: Pot,
@@ -295,6 +374,16 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
     return 'The request is posted in the chat with an Approve button. Do not repeat its details.'
   }
 
+  // A cap on model calls, so a busy or hostile chat cannot run up a bill.
+  const thoughts = new Map<string, { day: number; count: number }>()
+  function mayThink(chatId: string) {
+    const day = Math.floor(Date.now() / 86_400_000)
+    const used = thoughts.get(chatId)
+    const count = used?.day === day ? used.count + 1 : 1
+    thoughts.set(chatId, { day, count })
+    return count <= (options.dailyThoughts ?? 40)
+  }
+
   /** Remembers the last lines said to the bot, so a follow-up makes sense. */
   function remember(chatId: string, who: string, text: string) {
     db.run(
@@ -407,7 +496,7 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
       // In a group the bot answers only when it is addressed.
       const addressed =
         message.chat.type === 'private' ||
-        lower.startsWith('/ask') ||
+        /^\/(ask|pay|buy)\b/.test(lower) ||
         (username !== '' && lower.includes(mention)) ||
         message.reply_to_message?.from?.username?.toLowerCase() === username.toLowerCase()
       if (!addressed) return
@@ -422,10 +511,25 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
         .replace(new RegExp(mention, 'ig'), '')
         .trim()
       if (!said) return
-      if (!options.brain) {
-        await telegram.send(chatId, 'I can’t read requests yet. Open the pot to pay someone.', [
-          { text: 'Open the pot', url: link(potId) },
-        ])
+      // The common requests need no model, so they cost nothing and cannot be misread.
+      const parsed = parse(said)
+      if (parsed?.name === 'pot_status') {
+        await greet(chatId, message.chat.title ?? 'this chat')
+        return
+      }
+      if (parsed) {
+        try {
+          await act(potId, who, parsed.name, parsed.input)
+        } catch (error) {
+          await telegram.send(
+            chatId,
+            escape(error instanceof Error ? error.message : String(error)),
+          )
+        }
+        return
+      }
+      if (!options.brain || !mayThink(chatId)) {
+        await telegram.send(chatId, HELP)
         return
       }
 
