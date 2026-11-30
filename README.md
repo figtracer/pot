@@ -107,6 +107,24 @@ curl -X POST https://your.host/api/telegram/setup -H "x-pot-secret: $TELEGRAM_SE
 On the test network a purchase pays a stand-in address and the chat is told that
 nothing real was bought.
 
+## Recording the films
+
+`film/` holds the scripts that record the demo films. They drive the real app in
+a headless Chromium browser with WebGPU, on a pot with browser keys, and save
+the screen as frames. `encode.swift` makes an H.264 film from the frames, so it
+needs a Mac with the Swift compiler and no other tool.
+
+```sh
+swiftc -O film/encode.swift -o out/encode
+EXPLORER=1 bun film/record.ts https://your.host out/desktop film/desktop.ts
+out/encode out/desktop out/pot-demo.mp4 60 5
+MOBILE=1 bun film/record.ts https://your.host out/chat film/chat.ts
+out/encode out/chat out/pot-chat.mp4 60 5
+```
+
+The films have no sound. The chat screen in `chat.ts` is drawn for the film: it
+shows the link's real preview, but it is not a capture of a chat app.
+
 ## How it works
 
 A pot is a set of owners, a weight for each, and a threshold:
