@@ -20,17 +20,20 @@ const client = createClient({ feeToken: token, testnet: true })
 const secret = 'test-secret'
 const chat = -1001
 
-// Everything the bot posts lands here, in order.
-type Post = { id: number; html: string; buttons: Button[]; edits: number }
+// Everything the bot posts lands here, in order. A message keeps each text it showed.
+type Post = { id: number; html: string; buttons: Button[]; shown: string[] }
 const posts: Post[] = []
 const recorded: Telegram = {
   async send(_chatId, html, buttons = []) {
-    posts.push({ id: posts.length + 1, html, buttons, edits: 0 })
+    posts.push({ id: posts.length + 1, html, buttons, shown: [html] })
     return posts.length
   },
   async edit(_chatId, messageId, html, buttons = []) {
     const post = posts[messageId - 1]!
-    Object.assign(post, { html, buttons, edits: post.edits + 1 })
+    // The bot edits again each time a submission is tried again. An edit that
+    // changes nothing shows nothing new.
+    if (html !== post.html) post.shown.push(html)
+    Object.assign(post, { html, buttons })
   },
   async setup() {
     return 'potbot'
@@ -123,6 +126,54 @@ async function approve(pot: Pot, who: ReturnType<typeof person>) {
 
 const last = () => posts[posts.length - 1]!
 
+/** Waits for something the server does in its own time, such as a retry or a post in the chat. */
+async function until<T>(what: string, read: () => T | Promise<T>, ms = 30_000) {
+  const deadline = Date.now() + ms
+  for (;;) {
+    const value = await read()
+    if (value) return value
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`)
+    await new Promise((done) => setTimeout(done, 100))
+  }
+}
+
+/**
+ * Puts test money in the pot. The testnet node sometimes answers a transfer
+ * with an error page though the transfer landed. The test needs the money,
+ * not the answer, so after an error it reads the pot until the money shows.
+ */
+async function fund(id: string) {
+  try {
+    return await call(`/pots/${id}/fund`, {})
+  } catch (error) {
+    const said = String(error).slice(0, 80)
+    return until(
+      `test money to reach the pot after "${said}"`,
+      async () => {
+        const pot = await call(`/pots/${id}`)
+        return pot.balances.length ? pot : null
+      },
+      10_000,
+    )
+  }
+}
+
+/**
+ * Waits until the pot's newest request is paid and its message in the chat
+ * says so. The node can lose its answer to a real submission too, so the
+ * request can stay open for a few tries. Each read of the pot makes the server
+ * try again, and the bot edits its message a moment after the request changes.
+ */
+async function settled(id: string, post: Post) {
+  const pot = await until('Tempo to take the payment', async () => {
+    const pot = await call(`/pots/${id}`)
+    return pot.proposals[0]!.status === 'open' ? null : pot
+  })
+  expect(pot.proposals[0]).toMatchObject({ status: 'sent', error: null })
+  await until('the chat to show the payment', () => post.html.includes('Paid.'))
+  return pot
+}
+
 test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   const [ana, bruno] = ['Ana', 'Bruno'].map(person) as [
     ReturnType<typeof person>,
@@ -154,7 +205,7 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   let pot = await call(`/pots/${id}/seal`, { threshold: 2, creatorToken })
   expect(pot.chat).toBe('Lisbon crew')
   expect(last().html).toContain('The pot is open')
-  pot = await call(`/pots/${id}/fund`, {})
+  pot = await fund(id)
 
   // Talk that is not for the bot is not read.
   await say('where are we eating tonight?')
@@ -201,14 +252,22 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
     status: 'open',
     error: 'Tempo did not answer. Trying again.',
   })
-  for (let i = 0; i < 40 && pot.proposals[0]!.status === 'open'; i++) {
-    await new Promise((done) => setTimeout(done, 250))
-    pot = await call(`/pots/${id}`)
-  }
-  expect(pot.proposals[0]!.status).toBe('sent')
+  pot = await settled(id, posted)
   expect(posted.html).toContain('Paid. Approved by Ana, Bruno.')
-  expect(posted.buttons[0]!.text).toBe('Receipt')
-  expect(posted.edits).toBe(3)
+  // The message links the receipt, also when the real node loses its answer.
+  const { txHash } = pot.proposals[0]!
+  expect(posted.buttons).toEqual([
+    { text: 'Receipt', url: `https://explore.testnet.tempo.xyz/tx/${txHash}` },
+  ])
+  expect(txHash).toMatch(/^0x/)
+  // The one message showed each step once, however many times Tempo was tried.
+  expect(last()).toBe(posted)
+  expect(posted.shown.map((html) => html.split('\n').at(-1))).toEqual([
+    '□□ 0 of 2 approved',
+    '■□ 1 of 2 approved: Ana',
+    '■■ 2 of 2 approved: Ana, Bruno',
+    'Paid. Approved by Ana, Bruno.',
+  ])
   const paid = await client.token.getBalance({ account: bruno.address, token })
   expect(paid.amount).toBe(20_000_000n)
 
@@ -223,6 +282,7 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   pot = await approve(pot, bruno)
   pot = await approve(pot, ana)
   const bought = posts.find((p) => p.html.includes('the shop'))!
+  pot = await settled(id, bought)
   expect(bought.html).toContain('nothing real was bought')
 
   // A name the pot does not know is said back to the chat, and nothing is requested.

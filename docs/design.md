@@ -149,7 +149,8 @@ apps read them. The picture is one static image, `web/public/card.jpg`.
   for the first version.
 - Anyone with a pot's link can read it and, as a member, propose. Requests to
   the server carry no signature yet, so a member's address is taken on trust for
-  proposing and cancelling. Approvals are safe: Tempo checks each one.
+  proposing, cancelling and turning down a request to join. Approvals are safe:
+  the server checks each one when it arrives, and Tempo checks it again.
 - The personal vault needs keys that do not sync between a person's devices.
   Browser passkeys on Apple devices sync through iCloud Keychain, so this preset
   needs a native helper that uses the Secure Enclave.

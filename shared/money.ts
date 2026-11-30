@@ -62,5 +62,6 @@ export const glazes = {
 
 export type Glaze = keyof typeof glazes
 
+// `in` would also accept the names every object inherits, such as `constructor`.
 export const isGlaze = (value: unknown): value is Glaze =>
-  typeof value === 'string' && value in glazes
+  typeof value === 'string' && Object.hasOwn(glazes, value)

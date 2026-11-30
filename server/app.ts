@@ -5,8 +5,8 @@
 // This module is the whole API. It runs on any SQLite store that offers the
 // three calls in `Db`: Bun's in `index.ts`, a Durable Object's in `worker.ts`.
 
-import { Hono } from 'hono'
-import { isAddress, isAddressEqual } from 'viem'
+import { type Context, Hono, type Next } from 'hono'
+import { getAddress, isAddress, isAddressEqual } from 'viem'
 import { currencies, isGlaze } from '../shared/money'
 import type {
   Address,
@@ -97,7 +97,7 @@ type ProposalRow = {
 class Refusal extends Error {
   constructor(
     message: string,
-    public status: 400 | 403 | 404 | 409 | 429 = 400,
+    public status: 400 | 403 | 404 | 409 | 413 | 429 = 400,
   ) {
     super(message)
   }
@@ -116,7 +116,29 @@ const text = (value: unknown, max: number) => {
   return trimmed
 }
 
-const same = (a: string, b: string) => isAddressEqual(a as Address, b as Address)
+/** Whether two values are the same address. A value from a request can be anything. */
+const same = (a: unknown, b: unknown) =>
+  typeof a === 'string' &&
+  typeof b === 'string' &&
+  isAddress(a, { strict: false }) &&
+  isAddress(b, { strict: false }) &&
+  isAddressEqual(a, b)
+
+const plain = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** The largest body a route reads. A request to join is the longest real one, at about 1 KB. */
+const MAX_BODY = 64 * 1024
+
+/** How many people can wait to join an open pot at one time. The members clear the queue. */
+const MAX_PENDING = 8
+
+/** What the routes share: the JSON object that a request carried. */
+type Env = { Variables: { body: Record<string, any> } }
+
+/** The address a request came from, as the host in front of the server reports it. */
+const caller = (c: Context) =>
+  c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local'
 
 /** Builds the API over one store. With `bot`, the pots can live in Telegram chats. */
 export function createApi(
@@ -182,8 +204,14 @@ export function createApi(
 
   async function view(potId: string): Promise<Pot> {
     const row = potRow(potId)
+    // Every open request shows, however old, so the members can always approve it. Of the
+    // closed ones, the newest 40 are enough.
     const proposals = db.all(
-      'SELECT * FROM proposals WHERE pot_id = ? ORDER BY created_at DESC LIMIT 40',
+      `SELECT * FROM proposals WHERE pot_id = ? AND (status = 'open' OR id IN (
+         SELECT id FROM proposals WHERE pot_id = ? AND status != 'open'
+         ORDER BY created_at DESC LIMIT 40
+       )) ORDER BY created_at DESC`,
+      potId,
       potId,
     ) as ProposalRow[]
     const held = row.address ? await balancesOf(row.address) : null
@@ -299,10 +327,13 @@ export function createApi(
 
   const sending = new Set<string>()
   const receipts = new Map<string, Receipt>()
+  // What the owners sign for each proposal. A prepared request does not change.
+  const digests = new Map<string, `0x${string}`>()
 
   // A submission can fail because Tempo's node did not answer, which says
   // nothing about the request. Such a proposal stays open and is tried again.
-  const tries = new Map<string, { count: number; at: number }>()
+  // The hash of each try is kept: the try that landed need not be the last one.
+  const tries = new Map<string, { count: number; at: number; hashes: string[] }>()
   const MAX_TRIES = 8
   const unreachable = (message: string) =>
     /<!DOCTYPE|<html|HTTP request failed|fetch failed|timed? ?out|\b50\d\b|\b429\b|ECONN|network/i.test(
@@ -325,6 +356,24 @@ export function createApi(
     const signatures = pick(approvals, ownersOf(row), row.threshold)
     if (!signatures) return
 
+    /** Closes the proposal with what Tempo recorded for its transaction. */
+    const close = (hash: string | null, ok: boolean) => {
+      balances.delete(row.address!)
+      if (!ok)
+        return db.run(
+          "UPDATE proposals SET status = 'failed', tx_hash = ?, error = ? WHERE id = ?",
+          hash,
+          'The transaction reverted. Check the balance.',
+          proposalId,
+        )
+      if (proposal.kind === 'config') applyUpdate(row, JSON.parse(proposal.detail))
+      db.run(
+        "UPDATE proposals SET status = 'sent', tx_hash = ?, error = NULL WHERE id = ?",
+        hash,
+        proposalId,
+      )
+    }
+
     sending.add(proposalId)
     try {
       const { hash, ok } = await (options.submit ?? chain.submit)(
@@ -333,39 +382,32 @@ export function createApi(
         proposal.wire,
         signatures,
       )
-      balances.delete(row.address!)
-      if (!ok) {
-        db.run(
-          "UPDATE proposals SET status = 'failed', tx_hash = ?, error = ? WHERE id = ?",
-          hash,
-          'The transaction reverted. Check the balance.',
-          proposalId,
-        )
-        return
-      }
-      if (proposal.kind === 'config') applyUpdate(row, JSON.parse(proposal.detail))
-      db.run(
-        "UPDATE proposals SET status = 'sent', tx_hash = ?, error = NULL WHERE id = ?",
-        hash,
-        proposalId,
-      )
+      close(hash, ok)
     } catch (error) {
       const message =
         (error as { shortMessage?: string; details?: string }).details ?? String(error)
-      const count = (tries.get(proposalId)?.count ?? 0) + 1
-      tries.set(proposalId, { count, at: Date.now() })
-      if (count > 1 && landed(message)) {
-        // An earlier try got through and only its answer was lost.
-        balances.delete(row.address!)
-        if (proposal.kind === 'config') applyUpdate(row, JSON.parse(proposal.detail))
-        db.run("UPDATE proposals SET status = 'sent', error = NULL WHERE id = ?", proposalId)
-      } else if (unreachable(message) && count < MAX_TRIES) {
+      const hash = (error as { hash?: string }).hash
+      const before = tries.get(proposalId)
+      const count = (before?.count ?? 0) + 1
+      const hashes = [...new Set([...(before?.hashes ?? []), ...(hash ? [hash] : [])])]
+      tries.set(proposalId, { count, at: Date.now(), hashes })
+      const again = () =>
         db.run(
           'UPDATE proposals SET error = ? WHERE id = ?',
           'Tempo did not answer. Trying again.',
           proposalId,
         )
-      } else {
+      if (count > 1 && landed(message)) {
+        // An earlier try got through and only its answer was lost. Tempo's record of that
+        // try says how it ended: a transaction that reverted uses its nonce too.
+        const records = await Promise.all(hashes.map((h) => chain.receipt(h).catch(() => null)))
+        const record = records.find((r) => r !== null)
+        if (record) close(record.hash, record.ok)
+        else if (count < MAX_TRIES) again()
+        // With no record after every try, the likely case stands: it landed and it worked.
+        else close(hash ?? null, true)
+      } else if (unreachable(message) && count < MAX_TRIES) again()
+      else {
         db.run(
           "UPDATE proposals SET status = 'failed', error = ? WHERE id = ?",
           unreachable(message)
@@ -385,15 +427,20 @@ export function createApi(
     const now = Date.now()
     const hit = hits.get(key)
     if (!hit || now - hit.at > windowMs) return void hits.set(key, { at: now, count: 1 })
-    if (++hit.count > max) throw new Refusal('Too many requests. Try again in a minute.', 429)
+    if (++hit.count > max) {
+      const minutes = Math.ceil((hit.at + windowMs - now) / 60_000)
+      const wait = minutes > 1 ? `${minutes} minutes` : 'a minute'
+      throw new Refusal(`Too many requests. Try again in ${wait}.`, 429)
+    }
   }
 
   function newMember(body: Partial<NewMember>): NewMember {
-    if (!body.address || !isAddress(body.address))
+    if (typeof body.address !== 'string' || !isAddress(body.address))
       throw new Refusal('The key address is not valid.')
     return {
       name: text(body.name, 24),
-      address: body.address,
+      // One form for every stored address, so the same key is always the same row.
+      address: getAddress(body.address),
       credentialId: text(body.credentialId, 512),
       publicKey: text(body.publicKey, 512),
       kind: body.kind === 'local' ? 'local' : 'passkey',
@@ -426,35 +473,58 @@ export function createApi(
       })
     : null
 
-  const api = new Hono()
+  const api = new Hono<Env>()
 
   api.onError((error, c) => {
     if (error instanceof Refusal) return c.json({ error: error.message }, error.status)
+    // The log keeps the cause. The caller gets none of it: an error from Tempo's node can
+    // carry a whole page and the address of this server.
     console.error(error)
-    const details = (error as { details?: string }).details
-    return c.json({ error: details ?? 'Something went wrong on the server.' }, 500)
+    return c.json({ error: 'Something went wrong on the server.' }, 500)
   })
+
+  // Reads the body of every request a person can post, so each route gets a JSON object or
+  // the caller gets a refusal. The Telegram routes are not here: they prove a secret first,
+  // the hook must answer Telegram whatever it sends, and the setup call has no body.
+  async function readBody(c: Context<Env>, next: Next) {
+    if (c.req.method !== 'POST') return next()
+    // The length a caller states is checked first, so a large body is not read at all.
+    const stated = Number(c.req.header('content-length') ?? 0)
+    const sent = stated > MAX_BODY ? '' : await c.req.text()
+    if (stated > MAX_BODY || sent.length > MAX_BODY)
+      throw new Refusal('The request is too large.', 413)
+    let body: unknown
+    try {
+      body = JSON.parse(sent)
+    } catch {
+      // Text that is not JSON gets the same answer as JSON that is not an object.
+    }
+    if (!plain(body)) throw new Refusal('Send a JSON object.')
+    c.set('body', body)
+    return next()
+  }
+  api.use('/pots/*', readBody)
+  api.use('/proposals/*', readBody)
 
   // Opens a lobby. The pot has no address until the lobby closes.
   api.post('/pots', async (c) => {
-    limit(
-      `create:${c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for') ?? 'local'}`,
-      40,
-      3_600_000,
-    )
-    const body = await c.req.json()
+    limit(`create:${caller(c)}`, 40, 3_600_000)
+    const body = c.get('body')
+    // Both are checked before anything is stored, so a refused request leaves no pot.
+    const name = text(body.name, 32)
+    const member = newMember(body.member ?? {})
     const potId = id(10)
     const creatorToken = id(24)
     db.run(
       "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?)",
       potId,
-      text(body.name, 32),
+      name,
       body.demo ? 1 : 0,
       creatorToken,
       Date.now(),
       isGlaze(body.color) ? body.color : 'cream',
     )
-    addMember(potId, newMember(body.member ?? {}), 'active')
+    addMember(potId, member, 'active')
     // A pot opened from a chat's setup link lives in that chat.
     if (typeof body.chat === 'string') await bot?.connect(body.chat, potId)
     return c.json({ id: potId, creatorToken })
@@ -470,11 +540,9 @@ export function createApi(
   // Changes the pot's glaze. It is only how the pot looks, so any member may do it.
   api.post('/pots/:id/color', async (c) => {
     const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
+    const body = c.get('body')
     if (!isGlaze(body.color)) throw new Refusal('Pick one of the glazes.')
-    const member = memberRows(row.id).find(
-      (m) => m.status === 'active' && same(m.address, body.by ?? '0x'),
-    )
+    const member = memberRows(row.id).find((m) => m.status === 'active' && same(m.address, body.by))
     if (!member) throw new Refusal('Only members can repaint the pot.', 403)
     db.run('UPDATE pots SET color = ? WHERE id = ?', body.color, row.id)
     return c.json(await view(row.id))
@@ -483,13 +551,26 @@ export function createApi(
   // Joins a lobby, or asks to join a pot that is already open.
   api.post('/pots/:id/members', async (c) => {
     const row = potRow(c.req.param('id'))
-    const member = newMember(await c.req.json())
+    const member = newMember(c.get('body'))
     const members = memberRows(row.id)
-    if (members.some((m) => same(m.address, member.address) && m.status !== 'removed'))
+    const before = members.filter((m) => same(m.address, member.address))
+    if (before.some((m) => m.status !== 'removed'))
       throw new Refusal('This key is already in the pot.', 409)
     if (members.filter((m) => m.status !== 'removed').length >= 48)
       throw new Refusal('The pot is full.', 409)
-    db.run('DELETE FROM members WHERE pot_id = ? AND address = ?', row.id, member.address)
+    if (row.status === 'open') {
+      // Anyone with the link can ask, so the queue is short and one caller cannot fill many.
+      if (members.filter((m) => m.status === 'pending').length >= MAX_PENDING)
+        throw new Refusal(
+          'Too many people are waiting to join. A member must add or turn down one of them first.',
+          409,
+        )
+      limit(`join:${caller(c)}`, 20, 600_000)
+    }
+    // A removed member who asks again takes the place of the old row. An old store can hold
+    // the address in another case, so the row goes by the text it was stored with.
+    for (const old of before)
+      db.run('DELETE FROM members WHERE pot_id = ? AND address = ?', row.id, old.address)
     addMember(row.id, member, row.status === 'lobby' ? 'active' : 'pending')
     await bot?.say(
       row.id,
@@ -498,12 +579,46 @@ export function createApi(
     return c.json(await view(row.id))
   })
 
+  // Turns down a request to join an open pot. Any member can, so the queue never stays full.
+  api.post('/pots/:id/members/reject', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = c.get('body')
+    const members = memberRows(row.id)
+    if (!members.some((m) => m.status === 'active' && same(m.address, body.by)))
+      throw new Refusal('Only members can turn down a request to join.', 403)
+    const pending = members.find((m) => m.status === 'pending' && same(m.address, body.member))
+    if (!pending) throw new Refusal('Nobody with this key asked to join.', 404)
+    db.run(
+      "DELETE FROM members WHERE pot_id = ? AND address = ? AND status = 'pending'",
+      row.id,
+      pending.address,
+    )
+    // A request to add this person must not land now: the pot would gain an owner it does
+    // not list as a member.
+    const adds = (
+      db.all(
+        "SELECT * FROM proposals WHERE pot_id = ? AND kind = 'config' AND status = 'open'",
+        row.id,
+      ) as ProposalRow[]
+    ).filter((p) =>
+      (JSON.parse(p.detail) as ConfigDetail).owners.some((o) => same(o.owner, pending.address)),
+    )
+    for (const p of adds) {
+      db.run(
+        "UPDATE proposals SET status = 'void', error = 'The request to join was turned down.' WHERE id = ?",
+        p.id,
+      )
+      await bot?.show(p.id)
+    }
+    return c.json(await view(row.id))
+  })
+
   // Deletes a pot for every member. Only its creator can, and only while the pot holds no
   // money: the stored configuration is the one way to reach the account, since Tempo keeps
   // just its hash. A demo pot holds test money, so it can go at any time.
   api.post('/pots/:id/delete', async (c) => {
     const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
+    const body = c.get('body')
     if (body.creatorToken !== row.creator_token)
       throw new Refusal('Only the person who opened the pot can delete it.', 403)
     if (row.address && !row.demo) {
@@ -532,14 +647,17 @@ export function createApi(
   // Closes the lobby. The address is derived from the members, and nothing is sent.
   api.post('/pots/:id/seal', async (c) => {
     const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
+    const body = c.get('body')
     if (row.status !== 'lobby') throw new Refusal('The lobby is already closed.', 409)
     if (body.creatorToken !== row.creator_token)
       throw new Refusal('Only the person who opened the lobby can close it.', 403)
-    const weights = (body.weights ?? {}) as Record<string, number>
+    if (body.weights !== undefined && !plain(body.weights))
+      throw new Refusal('Send the weights as an object: a weight for each key address.')
+    // A weight counts whatever the case of its address. A member with none has weight 1.
+    const weights = Object.entries(body.weights ?? {})
     const owners = active(row.id).map((m) => ({
       owner: m.address,
-      weight: Number(weights[m.address] ?? 1),
+      weight: Number(weights.find(([address]) => same(address, m.address))?.[1] ?? 1),
     }))
     const threshold = Number(body.threshold)
     check(owners, threshold)
@@ -573,7 +691,8 @@ export function createApi(
       throw new Refusal("Only a demo pot takes test money. Send money to the pot's address.", 403)
     if (!row.address) throw new Refusal('Close the lobby first.', 409)
     limit(`fund:${row.id}`, 8, 60_000)
-    await chain.fund(row.address, tap())
+    if (!(await chain.fund(row.address, tap())))
+      throw new Refusal('The test money did not arrive. Try again.', 409)
     await bot?.say(row.id, 'Test money went into the pot.')
     balances.delete(row.address)
     return c.json(await view(row.id))
@@ -583,70 +702,82 @@ export function createApi(
   async function propose(row: PotRow, body: any, by: Address, asker?: string) {
     if (row.status !== 'open' || !row.address || !row.config)
       throw new Refusal('Close the lobby first.', 409)
-    limit(`propose:${row.id}`, 30, 600_000)
+    const address = row.address
     const members = memberRows(row.id)
     const saved = JSON.parse(row.config) as chain.SavedConfig
     const owners = ownersOf(row)
     const name = (address: string) =>
       members.find((m) => same(m.address, address))?.name ?? 'someone'
 
+    // Each field is checked here, before Tempo is asked, so a wrong request gets an answer
+    // that names the field and not the one about the fee.
     let kind: Proposal['kind'] = 'config'
     let detail: PayDetail | ConfigDetail
-    let wire: string
-    try {
-      if (body.kind === 'pay') {
-        if (!isAddress(body.to ?? '')) throw new Refusal('The recipient address is not valid.')
-        if (!/^\d{1,9}(\.\d{1,6})?$/.test(body.amount ?? '') || Number(body.amount) <= 0)
-          throw new Refusal('Enter an amount such as 12.50.')
-        kind = 'pay'
-        const currency = currencies.find((c) => same(c.token, body.token ?? currencies[0]!.token))
-        if (!currency) throw new Refusal('The pot does not hold that currency.')
-        detail = {
-          to: body.to,
-          amount: body.amount,
-          memo: String(body.memo ?? '').slice(0, 60),
-          token: currency.token,
-          ...(asker ? { asker } : {}),
-        }
-        wire = await chain.preparePayment(row.address, saved, body.to, body.amount, currency.token)
-      } else {
-        let next: Owner[]
-        let threshold = row.threshold
-        let summary: string
+    let prepare: () => Promise<string>
+    if (body.kind === 'pay') {
+      const { to, amount } = body
+      if (typeof to !== 'string' || !isAddress(to))
+        throw new Refusal('The recipient address is not valid.')
+      if (typeof amount !== 'string') throw new Refusal('Send the amount as text, such as "12.50".')
+      if (!/^\d{1,9}(\.\d{1,6})?$/.test(amount) || Number(amount) <= 0)
+        throw new Refusal('Enter an amount such as 12.50.')
+      const token = body.token ?? currencies[0]!.token
+      if (typeof token !== 'string') throw new Refusal('The currency address is not valid.')
+      const currency = currencies.find((c) => same(c.token, token))
+      if (!currency) throw new Refusal('The pot does not hold that currency.')
+      kind = 'pay'
+      detail = {
+        to,
+        amount,
+        memo: String(body.memo ?? '').slice(0, 60),
+        token: currency.token,
+        ...(asker ? { asker } : {}),
+      }
+      prepare = () => chain.preparePayment(address, saved, to, amount, currency.token)
+    } else {
+      let next: Owner[]
+      let threshold = row.threshold
+      let summary: string
+      if (body.kind === 'add' || body.kind === 'remove') {
+        const { member } = body
+        if (typeof member !== 'string' || !isAddress(member, { strict: false }))
+          throw new Refusal('The member address is not valid.')
         if (body.kind === 'add') {
-          const pending = members.find(
-            (m) => m.status === 'pending' && same(m.address, body.member ?? '0x'),
-          )
+          const pending = members.find((m) => m.status === 'pending' && same(m.address, member))
           if (!pending) throw new Refusal('Nobody with this key asked to join.', 404)
           next = [...owners, { owner: pending.address, weight: 1 }]
           summary = `Add ${pending.name}`
-        } else if (body.kind === 'remove') {
-          next = owners.filter((o) => !same(o.owner, body.member ?? '0x'))
+        } else {
+          next = owners.filter((o) => !same(o.owner, member))
           if (next.length === owners.length) throw new Refusal('This key is not a member.', 404)
           // Keep the pot usable: the people who stay must still reach the threshold.
           threshold = Math.min(
             threshold,
             next.reduce((sum, o) => sum + o.weight, 0),
           )
-          summary = `Remove ${name(body.member)}`
-        } else if (body.kind === 'threshold') {
-          next = owners
-          threshold = Number(body.threshold)
-          if (threshold === row.threshold) throw new Refusal('That is the current threshold.')
-          summary = `Change approvals needed to ${threshold}`
-        } else throw new Refusal('Unknown proposal kind.')
-        check(next, threshold)
-        detail = { owners: next, threshold, summary }
-        wire = await chain.prepareUpdate(row.address, saved, { owners: next, threshold })
-      }
-    } catch (error) {
-      if (error instanceof Refusal) throw error
+          summary = `Remove ${name(member)}`
+        }
+      } else if (body.kind === 'threshold') {
+        next = owners
+        threshold = Number(body.threshold)
+        if (threshold === row.threshold) throw new Refusal('That is the current threshold.')
+        summary = `Change approvals needed to ${threshold}`
+      } else throw new Refusal('Unknown proposal kind.')
+      check(next, threshold)
+      detail = { owners: next, threshold, summary }
+      prepare = () => chain.prepareUpdate(address, saved, { owners: next, threshold })
+    }
+
+    // Only a request that passed every check counts, and each member has their own count:
+    // nobody can use up the turns of the others with requests that were never valid.
+    limit(`propose:${row.id}:${by.toLowerCase()}`, 30, 600_000)
+    const wire = await prepare().catch((error) => {
       console.error(error)
       throw new Refusal(
         'Tempo could not prepare this. Add money to the pot so it can pay the fee.',
         409,
       )
-    }
+    })
 
     const proposalId = id(12)
     db.run(
@@ -665,8 +796,8 @@ export function createApi(
   // A member asks the group for a payment or a change. It shows in the pot's chat too.
   api.post('/pots/:id/proposals', async (c) => {
     const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
-    const by = active(row.id).find((m) => same(m.address, body.by ?? '0x'))
+    const body = c.get('body')
+    const by = active(row.id).find((m) => same(m.address, body.by))
     if (!by) throw new Refusal('Only members can propose.', 403)
     // The request is made first: with no bot, `bot?.show(...)` would not run its argument.
     const proposalId = await propose(row, body, by.address)
@@ -682,12 +813,27 @@ export function createApi(
     ) as ProposalRow | null
     if (!proposal) throw new Refusal('No such proposal.', 404)
     if (proposal.status !== 'open') throw new Refusal('This proposal is closed.', 409)
-    const body = await c.req.json()
+    const body = c.get('body')
     const row = potRow(proposal.pot_id)
-    const owner = ownersOf(row).find((o) => same(o.owner, body.address ?? '0x'))
+    const owner = ownersOf(row).find((o) => same(o.owner, body.address))
     if (!owner) throw new Refusal('Only members can approve.', 403)
     if (typeof body.signature !== 'string' || !body.signature.startsWith('0x'))
       throw new Refusal('The approval is not valid.')
+    // An approval is kept only when it is this owner's signature of this request. Anything
+    // else would take the owner's place in the store and fail later, at Tempo.
+    let digest = digests.get(proposal.id)
+    if (!digest) {
+      digest = await chain.approvalDigest(proposal.wire).catch((error) => {
+        console.error(error)
+        throw new Refusal(
+          'Tempo did not answer, so the approval could not be checked. Try again.',
+          409,
+        )
+      })
+      digests.set(proposal.id, digest)
+    }
+    if (!chain.approvedBy(digest, owner.owner, body.signature))
+      throw new Refusal('This is not the approval of this member for this request.', 403)
     db.run(
       'INSERT OR IGNORE INTO approvals (proposal_id, address, signature) VALUES (?, ?, ?)',
       proposal.id,
@@ -718,13 +864,13 @@ export function createApi(
 
   // A proposer can withdraw an open proposal.
   api.post('/proposals/:id/cancel', async (c) => {
-    const body = await c.req.json()
+    const body = c.get('body')
     const proposal = db.get(
       'SELECT * FROM proposals WHERE id = ?',
       c.req.param('id'),
     ) as ProposalRow | null
     if (!proposal) throw new Refusal('No such proposal.', 404)
-    if (!same(proposal.by, body.by ?? '0x')) throw new Refusal('Only the proposer can cancel.', 403)
+    if (!same(proposal.by, body.by)) throw new Refusal('Only the proposer can cancel.', 403)
     db.run(
       "UPDATE proposals SET status = 'void', error = 'Cancelled.' WHERE id = ? AND status = 'open'",
       proposal.id,
@@ -743,8 +889,8 @@ export function createApi(
   // Puts a pot that already exists into a chat. Any member can.
   api.post('/pots/:id/chat', async (c) => {
     const row = potRow(c.req.param('id'))
-    const body = await c.req.json()
-    if (!active(row.id).some((m) => same(m.address, body.by ?? '0x')))
+    const body = c.get('body')
+    if (!active(row.id).some((m) => same(m.address, body.by)))
       throw new Refusal('Only members can put the pot in a chat.', 403)
     if (!(await bot?.connect(String(body.chat ?? ''), row.id)))
       throw new Refusal('This link is old. Send /pot in the chat for a new one.', 404)

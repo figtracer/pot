@@ -2,9 +2,10 @@
 // requests, combines the members' approvals and submits them. Its one key of
 // its own is the tap, which holds test money and gives pots their share.
 
-import { parseUnits } from 'viem'
-import { generatePrivateKey } from 'viem/accounts'
-import { Account, AccountConfig, Actions, createClient, P256 } from 'viem/tempo'
+import { SignatureEnvelope } from 'ox/tempo'
+import { concat, isAddressEqual, keccak256, parseUnits, zeroAddress } from 'viem'
+import { generatePrivateKey, toAccount } from 'viem/accounts'
+import { Account, AccountConfig, Actions, createClient, P256, Transaction } from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
 import { currencies, decimals } from '../shared/money'
 import type { Address, Owner, Receipt } from '../shared/types'
@@ -97,13 +98,86 @@ export async function submit(
   wire: string,
   signatures: string[],
 ) {
-  const receipt = await client.sendTransactionSync({
+  return send({
     ...decode(wire),
     // The account object does not survive JSON, so attach it again.
     account: open(address, saved),
     signatures,
-  } as never)
-  return { hash: receipt.transactionHash, ok: receipt.status === 'success' }
+  })
+}
+
+/**
+ * Signs a prepared request, sends it and says how it ended. Tempo's node can answer with an
+ * error page after it took the transaction, so the hash is made before the request goes and
+ * a failed send looks for what Tempo recorded.
+ */
+async function send(request: object) {
+  const serializedTransaction = (await client.signTransaction(request as never)) as `0x${string}`
+  const hash = keccak256(serializedTransaction)
+  try {
+    const mined = await client.sendRawTransactionSync({ serializedTransaction })
+    return { hash: mined.transactionHash, ok: mined.status === 'success' }
+  } catch (error) {
+    const landed = await receipt(hash).catch(() => null)
+    if (landed) return { hash, ok: landed.ok }
+    // The caller keeps the hash, in case a later try shows that this one landed.
+    throw Object.assign(error as object, { hash })
+  }
+}
+
+/**
+ * The digest that every owner signs to approve a prepared request. A member's device makes it
+ * inside `signTransaction`, so the same call runs here with an account that signs nothing: it
+ * repeats the steps of viem's Tempo account and keeps the digest.
+ */
+export async function approvalDigest(wire: string) {
+  let digest: `0x${string}` | undefined
+  const refuse = async () => {
+    throw new Error('This account only reads what an owner signs.')
+  }
+  const probe = toAccount({
+    address: zeroAddress,
+    signMessage: refuse,
+    signTypedData: refuse,
+    async signTransaction(transaction, options) {
+      const serializer = (options?.serializer ??
+        Transaction.serialize) as typeof Transaction.serialize
+      const { accountSimulation, feePayerSignature, from } = transaction as {
+        accountSimulation?: { config: SavedConfig; signer?: Address }
+        feePayerSignature?: unknown
+        from?: Address
+      }
+      if (!accountSimulation || !from) throw new Error('The request is not from a pot.')
+      // A fee payer signs after the owners, so its signature is not part of what they sign.
+      const presign = feePayerSignature ? { ...transaction, feePayerSignature: null } : transaction
+      const payload = keccak256(await serializer(presign as never))
+      const { signer = from } = accountSimulation
+      digest = AccountConfig.getSignPayload({
+        account: signer,
+        config: AccountConfig.from(accountSimulation.config as never),
+        // The owners of an access key approve a digest that is bound to the sender.
+        payload: isAddressEqual(signer, from)
+          ? payload
+          : keccak256(concat(['0x04', payload, from])),
+      })
+      return '0x'
+    },
+  })
+  await client.signTransaction({ ...decode(wire), account: probe } as never)
+  return digest!
+}
+
+/** Whether `signature` is the approval of the owner at `address` for the digest. */
+export function approvedBy(digest: `0x${string}`, address: Address, signature: string) {
+  try {
+    return SignatureEnvelope.verify(SignatureEnvelope.from(signature as `0x${string}`), {
+      payload: digest,
+      address,
+    })
+  } catch {
+    // Text that is not a signature at all cannot be read.
+    return false
+  }
 }
 
 /** The pot's balance in every currency, in base units. */
@@ -120,15 +194,16 @@ const GRANT = parseUnits('400', decimals)
 export const newTap = generatePrivateKey
 
 /**
- * Gives a pot test money. The faucet pays a million of each dollar, which no
- * group holds, so it fills the tap and the tap pays the pot a likely amount.
+ * Gives a pot test money, and says whether the transfer succeeded. The faucet pays a million
+ * of each dollar, which no group holds, so it fills the tap and the tap pays the pot a likely
+ * amount.
  */
 export async function fund(address: Address, tap: `0x${string}`) {
   const account = Account.fromSecp256k1(tap)
   const held = await balances(account.address)
   if (held.some((b) => BigInt(b.amount) < GRANT * 2n))
     await Actions.faucet.fundSync(client, { account: account.address })
-  await client.sendTransactionSync({
+  const request = await client.prepareTransactionRequest({
     account,
     calls: currencies.map((c) =>
       Actions.token.transfer.call({ amount: GRANT, to: address, token: c.token }),
@@ -136,6 +211,7 @@ export async function fund(address: Address, tap: `0x${string}`) {
     // Its own nonce sequence, so two pots can fill at the same time.
     nonceKey: BigInt(P256.randomPrivateKey()) >> 8n,
   } as never)
+  return (await send({ ...request, account })).ok
 }
 
 // Where Tempo collects the fee, and the topic of a token transfer.

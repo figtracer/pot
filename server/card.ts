@@ -87,10 +87,12 @@ export function withCard(html: string, card: Card, url: string) {
     html
       // The page's own preview, of the home page, gives way to this one.
       .replace(/\s*<meta property="(?:og|twitter):[^>]*>/g, '')
-      .replace(/<title>[^<]*<\/title>/, `<title>${attribute(card.title)} · pot</title>`)
+      // Each new text is given by a function: in a plain string, `replace` reads `$&` and
+      // `$'` as patterns, and a memo or a name can hold them.
+      .replace(/<title>[^<]*<\/title>/, () => `<title>${attribute(card.title)} · pot</title>`)
       .replace(
         /<meta name="description"[^>]*>/,
-        `<meta name="description" content="${attribute(card.text)}" />\n    ${tags}`,
+        () => `<meta name="description" content="${attribute(card.text)}" />\n    ${tags}`,
       )
   )
 }
