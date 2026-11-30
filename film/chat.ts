@@ -71,12 +71,12 @@ async function chat() {
       #rec-chat header span { display: block; font-size: 12.5px; color: #8e93a0; }
       #rec-chat main { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 9px; padding: 16px 12px; overflow: hidden; }
       #rec-chat .day { align-self: center; font-size: 11.5px; color: #8e93a0; background: #16181d; padding: 4px 11px; border-radius: 9px; margin-bottom: 4px; }
-      #rec-chat .in, #rec-chat .out { max-width: 80%; padding: 8px 12px 7px; }
-      #rec-chat .in { align-self: flex-start; background: #1a1c22; border-radius: 17px 17px 17px 5px; }
-      #rec-chat .out { align-self: flex-end; background: #2a3a5e; border-radius: 17px 17px 5px 17px; }
+      #rec-chat .theirs, #rec-chat .mine { max-width: 80%; padding: 8px 12px 7px; }
+      #rec-chat .theirs { align-self: flex-start; background: #1a1c22; border-radius: 17px 17px 17px 5px; }
+      #rec-chat .mine { align-self: flex-end; background: #2a3a5e; border-radius: 17px 17px 5px 17px; }
       #rec-chat .who { font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
       #rec-chat time { float: right; margin: 5px 0 0 12px; font-size: 10.5px; color: #8e93a0; }
-      #rec-chat .out time { color: #a9b4cf; }
+      #rec-chat .mine time { color: #a9b4cf; }
       #rec-chat .new { opacity: 0; transform: translateY(14px) scale(.97); transform-origin: 0 100%; transition: opacity .3s, transform .34s cubic-bezier(.2, .8, .2, 1); }
       #rec-chat .new.on { opacity: 1; transform: none; }
       #rec-chat .card { margin: 0 -6px 7px; border-radius: 11px; overflow: hidden; background: #101116; }
@@ -92,9 +92,9 @@ async function chat() {
     <header><u>‹</u><i>L</i><div><b>Lisbon trip</b><span>Ana, Bea, Caio</span></div></header>
     <main>
       <div class="day">Today</div>
-      <div class="out">dinner was $48, I put it on my card 🍝<time>21:42</time></div>
-      <div class="in"><div class="who" style="color:#ffb37a">Caio</div>take it from the pot<time>21:43</time></div>
-      <div class="in new" style="max-width:86%">
+      <div class="mine">dinner was $48, I put it on my card 🍝<time>21:42</time></div>
+      <div class="theirs"><div class="who" style="color:#ffb37a">Caio</div>take it from the pot<time>21:43</time></div>
+      <div class="theirs new" style="max-width:86%">
         <div class="who" style="color:#b9a8ff">Ana</div>
         <div class="card"><img src="/card.jpg" alt="" /><b></b><span></span><em></em></div>
         <div class="said"></div>
