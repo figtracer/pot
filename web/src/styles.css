@@ -3,6 +3,8 @@
    colour drifts behind it all. */
 
 :root {
+  /* The app is dark only, so the parts that the browser draws are dark too. */
+  color-scheme: dark;
   --bg: #0b0b0d;
   --ink: #f4f4f5;
   --soft: rgba(244, 244, 245, 0.64);
@@ -510,6 +512,8 @@ ol {
 
 .requests {
   display: grid;
+  /* One column that never grows past the panel. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -540,6 +544,8 @@ ol {
   font-size: 11px;
   letter-spacing: 0.02em;
   color: var(--mute);
+  /* A memo with no spaces, such as a link, still breaks. */
+  overflow-wrap: anywhere;
 }
 
 .request-acts {
@@ -848,13 +854,21 @@ ol {
 
 .caption-crew {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  gap: 8px 16px;
 }
 
 .caption-seat {
   display: flex;
   align-items: center;
   gap: 7px;
+  /* A long name ends in an ellipsis and never pushes the others off the screen. */
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.06em;
@@ -1192,6 +1206,9 @@ a.chip {
 .veil {
   position: fixed;
   inset: 0;
+  /* On a wide screen a sheet covers the panel and leaves the pot in view. */
+  left: auto;
+  width: 420px;
   z-index: 5;
   display: flex;
   align-items: center;
@@ -1224,6 +1241,13 @@ a.chip {
   animation: slide 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  /* A scroll that reaches the sheet's end does not move the page behind it. */
+  overscroll-behavior: contain;
+}
+
+/* Parts keep their height; a sheet that is too tall scrolls. */
+.sheet > * {
+  flex-shrink: 0;
 }
 
 @keyframes slide {
@@ -1240,9 +1264,11 @@ a.chip {
 }
 
 .sheet-head h2 {
+  min-width: 0;
   font-size: 21px;
   font-weight: 400;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .field {
@@ -1485,7 +1511,10 @@ a.chip {
     display: none;
   }
 
+  /* On a phone a sheet covers the screen and sits at its foot. */
   .veil {
+    left: 0;
+    width: auto;
     align-items: flex-end;
   }
 
@@ -1493,6 +1522,30 @@ a.chip {
     width: 100%;
     border-width: 1px 0 0;
     padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
+
+  /* Small text links and chips get a touch area of about 40px, with no change in how
+     they look. */
+  .quiet,
+  .chip,
+  .item-side,
+  .tabpot,
+  .picks button,
+  .address-line button,
+  .address-line a {
+    position: relative;
+  }
+
+  .quiet::after,
+  .chip::after,
+  .item-side::after,
+  .tabpot::after,
+  .picks button::after,
+  .address-line button::after,
+  .address-line a::after {
+    content: '';
+    position: absolute;
+    inset: -12px -6px;
   }
 
   .toast {

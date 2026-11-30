@@ -9,6 +9,7 @@ import {
   useEffect,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { type Glaze, glazes } from '../../shared/money'
 import { type Known, known } from './api'
 import { isMuted, setMuted } from './sound'
@@ -181,7 +182,19 @@ export function Sheet({
     return () => removeEventListener('keydown', onKey)
   }, [onClose])
 
-  return (
+  // The page behind a sheet stays where it is.
+  useEffect(() => {
+    const root = document.documentElement
+    const before = root.style.overflow
+    root.style.overflow = 'hidden'
+    return () => {
+      root.style.overflow = before
+    }
+  }, [])
+
+  // The sheet is drawn outside the panel. The panel's blur makes it the frame of every fixed
+  // part inside it, so a sheet in the panel sat at the foot of the page, not of the screen.
+  return createPortal(
     <div className="veil" onClick={onClose}>
       <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <header className="sheet-head">
@@ -192,7 +205,8 @@ export function Sheet({
         </header>
         {children}
       </div>
-    </div>
+    </div>,
+    document.querySelector('.app') ?? document.body,
   )
 }
 

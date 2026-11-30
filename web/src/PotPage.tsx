@@ -1,7 +1,7 @@
 // One pot: its lobby while friends join, then the pot itself. The panel
 // says what the pot holds and what to do next; the 3D pot shows it.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
 import { currencies, currencyOf, type Glaze } from '../../shared/money'
 import type { ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
@@ -45,6 +45,8 @@ function rule(pot: Pot, threshold = pot.threshold) {
 export function PotPage({ id, go, say }: Shell & { id: string }) {
   const [pot, setPot] = useState<Pot | null>(null)
   const [missing, setMissing] = useState(false)
+  // The server said that there is no such pot, as opposed to not answering.
+  const [gone, setGone] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
 
   // False once the page is left. An answer that comes after that changes nothing, so a pot
@@ -71,6 +73,7 @@ export function PotPage({ id, go, say }: Shell & { id: string }) {
           if (error.status === 404) {
             forget(id)
             setMissing(true)
+            setGone(true)
             return setPot(null)
           }
           setPot((current) => (current ? current : (setMissing(true), null)))
@@ -78,12 +81,14 @@ export function PotPage({ id, go, say }: Shell & { id: string }) {
     [id],
   )
 
-  // The pot changes when other members act, so ask the server often.
+  // The pot changes when other members act, so ask the server often. A pot that is gone
+  // stays gone, so the asking stops.
   useEffect(() => {
+    if (gone) return
     load()
     const timer = setInterval(() => document.hidden || load(), 2000)
     return () => clearInterval(timer)
-  }, [load])
+  }, [load, gone])
 
   // The 3D pot wears this pot's colour.
   const color = pot?.color
@@ -134,6 +139,18 @@ const exact = (amount: string) => {
   const [whole = '0', part = ''] = amount.split('.')
   const decimals = part.replace(/0+$/, '').padEnd(2, '0')
   return `${Number(whole).toLocaleString('en-US')}.${decimals}`
+}
+
+/**
+ * The size of the big amount field: as wide as what is typed, with smaller digits past
+ * seven characters, so the first digit never leaves the box.
+ */
+const fit = (value: string): CSSProperties => {
+  const length = Math.max(value.length, 1)
+  return {
+    width: `${length}ch`,
+    fontSize: length > 7 ? `${Math.round((52 * 7) / length)}px` : undefined,
+  }
 }
 
 /** Copies text. Where the browser has no clipboard, or refuses, it rejects. */
@@ -914,6 +931,7 @@ function Open({ pot, busy, run, say, go }: Props) {
                   autoFocus
                   inputMode="decimal"
                   value={adding}
+                  style={fit(adding)}
                   placeholder="0"
                   onChange={(e) =>
                     setAdding(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))
@@ -954,6 +972,7 @@ function Open({ pot, busy, run, say, go }: Props) {
               autoFocus
               inputMode="decimal"
               value={amount}
+              style={fit(amount)}
               placeholder="0"
               onChange={(e) => setAmount(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))}
             />

@@ -151,15 +151,20 @@ export function Caption({
   const shown = sent ?? proposal
   const have = shown ? Math.min(weightOf(pot, shown), pot.threshold) : 0
   const left = pot.threshold - have
+  // A big group shows as seats only, and at most eight of them, so the line stays under the
+  // pot. The count below it says the rest.
+  const crew = activeOf(pot)
+  const named = crew.length <= 4
   return (
     <div className="caption" data-live={Boolean(shown)}>
       <div className="caption-crew">
-        {activeOf(pot).map((m) => (
+        {crew.slice(0, 8).map((m) => (
           <span key={m.address} className="caption-seat" data-on={approved(shown, m.address)}>
             <Seat member={m} on={approved(shown, m.address)} />
-            {m.name}
+            {named ? m.name : null}
           </span>
         ))}
+        {crew.length > 8 ? <span className="caption-seat">+{crew.length - 8}</span> : null}
       </div>
       <p className="caption-line">
         {sent ? (
