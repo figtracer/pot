@@ -344,7 +344,7 @@ function Lobby({ pot, busy, run, say, go }: Props) {
         approve.
       </p>
       <button className="quiet" onClick={() => setLeaving(true)}>
-        {creatorToken ? 'delete pot' : 'remove from my list'}
+        {creatorToken ? 'Delete this pot' : 'Remove from my list'}
       </button>
 
       {leaving ? (
@@ -427,7 +427,8 @@ function Open({ pot, busy, run, say, go }: Props) {
   const pending = pot.members.filter((m) => m.status === 'pending')
   const voters = mine.filter((k) => k.status === 'active')
   const proposer = voters.find((k) => k.self) ?? voters[0]
-  const creatorToken = known().find((p) => p.id === pot.id)?.creatorToken
+  const listed = known().find((p) => p.id === pot.id)
+  const creatorToken = listed?.creatorToken
 
   const [sheet, setSheet] = useState<
     'pay' | 'add' | 'members' | 'join' | 'bounty' | 'claim' | 'delete' | null
@@ -861,6 +862,13 @@ function Open({ pot, busy, run, say, go }: Props) {
         </Section>
       ) : null}
 
+      {/* Last on the page, so it is easy to find and hard to press by accident. */}
+      {listed ? (
+        <button className="quiet" onClick={() => setSheet('delete')}>
+          {creatorToken ? 'Delete this pot' : 'Remove from my list'}
+        </button>
+      ) : null}
+
       {sheet === 'add' ? (
         <Sheet title="Add money" onClose={() => setSheet(null)}>
           <p className="fine">
@@ -1124,9 +1132,6 @@ function Open({ pot, busy, run, say, go }: Props) {
               explorer ↗
             </a>
           </p>
-          <button className="quiet" onClick={() => setSheet('delete')}>
-            {creatorToken ? 'delete pot' : 'remove from my list'}
-          </button>
         </Sheet>
       ) : null}
 
