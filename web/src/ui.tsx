@@ -104,41 +104,6 @@ export function Button({ tone = 'plain', className = '', ...rest }: ButtonProps)
   return <button {...rest} className={`button button-${tone} ${className}`} />
 }
 
-const signs = {
-  add: 'M12 5v14M5 12h14',
-  bounty: 'M12 3v4M12 17v4M3 12h4M17 12h4M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
-  pay: 'M7 17 17 7M9 7h8v8',
-  invite:
-    'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
-  members:
-    'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3.5 19a5.5 5.5 0 0 1 11 0M16 5.2a3 3 0 0 1 0 5.6M17.5 14.3a5.5 5.5 0 0 1 3 4.7',
-}
-
-/** One of the pot's main actions: a sign over a short label. */
-export function Action({
-  sign,
-  label,
-  ...rest
-}: { sign: keyof typeof signs; label: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button {...rest} className="action">
-      <span className="action-sign">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden>
-          <path
-            d={signs[sign]}
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </span>
-      {label}
-    </button>
-  )
-}
-
 /** One member. The circle fills when they have approved. */
 export function Face({
   name,

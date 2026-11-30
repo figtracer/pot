@@ -323,27 +323,20 @@ ol {
 }
 
 .held {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-  border-left: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  min-height: 18px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--soft);
 }
 
 .held li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  font-family: var(--mono);
-  font-size: 11.5px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  gap: 7px;
   white-space: nowrap;
-}
-
-.held li {
-  overflow: hidden;
 }
 
 .held i,
@@ -357,51 +350,19 @@ ol {
   color: var(--mute);
 }
 
-.held-sheet li {
-  color: var(--soft);
-}
-
-/* The pot's main actions: four cells in one ruled row. */
-
-.actions {
+.held-sheet {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border: 1px solid var(--line);
-}
-
-.action {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 9px;
-  padding: 16px 4px 13px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--soft);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
+  border-top: 1px solid var(--line);
   border-left: 1px solid var(--line);
-  transition:
-    background 0.2s,
-    color 0.2s;
 }
 
-.action:first-child {
-  border-left: 0;
-}
-
-.action:hover:not(:disabled) {
-  background: var(--ink);
-  color: var(--bg);
-}
-
-.action:disabled {
-  opacity: 0.35;
-}
-
-.action-sign {
-  display: grid;
-  place-items: center;
+.held-sheet li {
+  padding: 8px 10px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
 }
 
 .pair {
@@ -548,8 +509,50 @@ ol {
   gap: 8px;
 }
 
+.request-acts {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.request-acts > span {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
 .request-acts .quiet {
   margin-left: auto;
+}
+
+/* The pot's account, in the members sheet. */
+
+.address-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.address-line button {
+  color: var(--soft);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.address-line a {
+  margin-left: auto;
+  text-decoration: none;
+}
+
+.address-line button:hover,
+.address-line a:hover {
+  color: var(--ink);
 }
 
 .request-wait {
@@ -679,16 +682,16 @@ ol {
   color: var(--soft);
 }
 
-/* The account's rule: how many signatures move money, and whose. */
+/* A member as a square with an initial. It fills when the member approved. */
 
 .seat {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: grid;
   place-items: center;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 10.5px;
   font-style: normal;
   border: 1px solid var(--line-strong);
   transition:
@@ -703,207 +706,116 @@ ol {
   color: var(--bg);
 }
 
-.account {
-  display: grid;
-  gap: 8px;
-  animation: rise 0.2s ease-out;
-}
+/* Who is in the pot and how many must approve. It opens the members. */
 
-.account-rule {
+.people {
   width: 100%;
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
   text-align: left;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   background: var(--fill);
+  transition: border-color 0.2s;
 }
 
-.account-rule:hover {
-  border-color: var(--ink);
+.people:hover {
+  border-color: var(--line-strong);
 }
 
-.account-number {
+.people-seats {
   display: flex;
-  align-items: baseline;
-  padding: 10px 14px 9px;
-  font-family: var(--mono);
-  font-size: 30px;
-  letter-spacing: -0.06em;
-  color: var(--mute);
-  border-right: 1px solid var(--line);
+  gap: 4px;
 }
 
-.account-number b {
-  font-weight: 500;
-  color: var(--ink);
-  text-shadow: 0 0 26px rgba(200, 195, 255, 0.55);
-}
-
-.account-text {
+.people-rule {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 0 12px;
+  gap: 2px;
 }
 
-.account-text strong {
-  font-size: 14.5px;
+.people-rule strong {
+  font-size: 15px;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
 
-.account-text em,
-.account-foot {
+.people-rule em,
+.people-wants {
   font-style: normal;
   font-family: var(--mono);
   font-size: 10.5px;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--mute);
 }
 
-.account-crew {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 12px;
-}
-
-.account-foot {
-  display: flex;
-  gap: 10px;
-}
-
-.account-foot button {
-  color: var(--soft);
-  text-transform: none;
-  letter-spacing: 0.02em;
-}
-
-.account-foot a {
-  margin-left: auto;
-  text-decoration: none;
-}
-
-.account-foot button:hover,
-.account-foot a:hover {
-  color: var(--ink);
-}
-
-/* A request's signers: a bar with one part for each signature the rule
-   needs, then every member with what they did. */
-
-.signers {
-  display: grid;
-  gap: 8px;
-}
-
-.meter {
-  display: flex;
-  gap: 3px;
-  height: 6px;
-}
-
-.meter i {
-  flex: 1;
-  border: 1px solid var(--line-strong);
-  transition:
-    background 0.4s,
-    box-shadow 0.4s;
-}
-
-.meter i[data-on='true'] {
+.people-wants {
+  flex: none;
+  padding: 3px 6px;
+  color: var(--bg);
   background: var(--ink);
-  border-color: var(--ink);
-  box-shadow: 0 0 14px rgba(200, 195, 255, 0.6);
 }
 
-.signers-count {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.people-go {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--mute);
 }
 
-.signers-count b {
-  font-weight: 400;
-  color: var(--ink);
-}
+/* A request's approvals: the members, ticked as they approve, and the way
+   to approve from this browser. */
 
-.signers-count span {
-  color: var(--ink);
-  padding: 0 5px;
-  background: var(--line);
-}
-
-.signers-count span[data-done='true'] {
-  color: var(--soft);
-  background: none;
-  padding: 0;
-  text-transform: none;
-  letter-spacing: 0.02em;
-}
-
-.signers-list {
+.approvals {
   display: grid;
-  border: 1px solid var(--line);
+  gap: 12px;
 }
 
-.signer {
+.approvals-seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.approvals-seats li {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 7px 10px;
-  border-bottom: 1px solid var(--line);
+  gap: 8px;
+  font-size: 14px;
+  color: var(--mute);
+  transition: color 0.3s;
 }
 
-.signer:last-child {
-  border-bottom: 0;
+.approvals-seats li[data-on='true'] {
+  color: var(--ink);
 }
 
-.signer-name {
-  flex: 1;
-  min-width: 0;
+.approvals-count {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
   font-size: 14px;
   color: var(--soft);
 }
 
-.signer[data-on='true'] .signer-name {
+.approvals-count b {
+  font-size: 17px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
   color: var(--ink);
+  text-shadow: 0 0 26px rgba(200, 195, 255, 0.45);
 }
 
-.signer-name em,
-.signer-state {
-  font-style: normal;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  color: var(--mute);
-}
-
-.signer-state {
-  flex: none;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.signer-state[data-on] {
-  color: var(--ink);
-}
-
-.signer .chip {
-  flex: none;
-  padding: 6px 10px;
+.approvals-friends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 /* One line under the 3D pot. Taps fall through it to the pot. */
@@ -1006,7 +918,7 @@ button.item-side:hover {
 .receipt dl {
   margin: 0;
   display: grid;
-  grid-template-columns: 76px 1fr;
+  grid-template-columns: 84px 1fr;
   border-top: 1px solid var(--line);
 }
 
@@ -1520,6 +1432,11 @@ a.chip {
 
   .caption-line {
     font-size: 10.5px;
+  }
+
+  /* The request's card is right under the pot on a phone and says the rest. */
+  .caption-line span {
+    display: none;
   }
 
   .veil {

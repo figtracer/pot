@@ -1,105 +1,83 @@
-// The parts that show a pot as what it is: one account that several keys
-// sign for. The rule, who has signed a request and who has not, and what
-// Tempo recorded when the signatures were enough.
+// The parts that show a pot as what it is: one account that several people
+// approve for. Who is in it and how many must approve, who has approved a
+// request, and what Tempo recorded when the approvals were enough.
 
 import { useEffect, useState } from 'react'
 import { currencyOf } from '../../shared/money'
-import type {
-  ConfigDetail,
-  Member,
-  PayDetail,
-  Pot,
-  Proposal,
-  Receipt as Recorded,
-} from '../../shared/types'
+import type { Member, Pot, Proposal, Receipt as Recorded } from '../../shared/types'
 import { api, dollars, explorer, short } from './api'
 import type { Key } from './keys'
+import { Button } from './ui'
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 const activeOf = (pot: Pot) => pot.members.filter((m) => m.status === 'active')
 
-const signed = (proposal: Proposal | undefined, address: string) =>
+const approved = (proposal: Proposal | undefined, address: string) =>
   Boolean(proposal?.approvals.some((a) => same(a, address)))
 
-/** The weight of the signatures a proposal has. */
+/** The weight of the approvals a proposal has. */
 export const weightOf = (pot: Pot, proposal: Proposal) =>
   proposal.approvals.reduce(
     (sum, a) => sum + (activeOf(pot).find((m) => same(m.address, a))?.weight ?? 0),
     0,
   )
 
-/** "signatures" when every member counts once, "votes" when some count more. */
-const unit = (pot: Pot) => (activeOf(pot).every((m) => m.weight === 1) ? 'signatures' : 'votes')
+/** The rule in a few words: "Any 2 of 3", or "3 of 5 votes" when some members count more. */
+const ruleOf = (pot: Pot) => {
+  const active = activeOf(pot)
+  const total = active.reduce((sum, m) => sum + m.weight, 0)
+  return active.every((m) => m.weight === 1)
+    ? `Any ${pot.threshold} of ${total}`
+    : `${pot.threshold} of ${total} votes`
+}
 
-/** One member as a square with an initial. It fills when the member has signed. */
-function Seat({ member, on }: { member: Member; on?: boolean }) {
+/** One member as a square with an initial. It fills when the member has approved. */
+function Seat({ member, on, tick }: { member: Member; on?: boolean; tick?: boolean }) {
   return (
     <i className="seat" data-on={Boolean(on)} title={member.name}>
-      {member.name.slice(0, 1).toUpperCase()}
+      {on && tick ? '✓' : member.name.slice(0, 1).toUpperCase()}
     </i>
   )
 }
 
-/** The pot's rule at a glance: how many signatures move money, and whose. */
-export function Account({
+/** Who is in the pot and how many of them must approve. It opens the members. */
+export function People({
   pot,
+  wants,
   onOpen,
-  onCopy,
 }: {
   pot: Pot
+  // People who asked to join and wait for the members.
+  wants: number
   onOpen: () => void
-  onCopy: () => void
 }) {
   const active = activeOf(pot)
-  const total = active.reduce((sum, m) => sum + m.weight, 0)
   return (
-    <div className="account">
-      <button className="account-rule" onClick={onOpen} title="See the members">
-        <span className="account-number">
-          <b>{pot.threshold}</b>/{total}
-        </span>
-        <span className="account-text">
-          <strong>
-            {pot.threshold} of {total} {unit(pot)}
-          </strong>
-          <em>{pot.kind === 'bounty' ? 'to pay out a bounty' : 'to move any money'}</em>
-        </span>
-        <span className="account-crew">
-          {active.map((m) => (
-            <Seat key={m.address} member={m} />
-          ))}
-        </span>
-      </button>
-      <p className="account-foot">
-        <button onClick={onCopy} title="Copy the address">
-          {short(pot.address!)}
-        </button>
-        <span>multisig account on Tempo</span>
-        <a href={`${explorer}/address/${pot.address}`} target="_blank" rel="noreferrer">
-          explorer ↗
-        </a>
-      </p>
-    </div>
-  )
-}
-
-/** A bar with one part for each signature the rule needs. */
-function Meter({ have, need }: { have: number; need: number }) {
-  return (
-    <div className="meter" role="img" aria-label={`${have} of ${need} signed`}>
-      {Array.from({ length: need }, (_, i) => (
-        <i key={i} data-on={i < have} />
-      ))}
-    </div>
+    <button className="people" onClick={onOpen} title="Members, invites and the account">
+      <span className="people-seats">
+        {active.slice(0, 6).map((m) => (
+          <Seat key={m.address} member={m} />
+        ))}
+        {active.length > 6 ? <i className="seat">+{active.length - 6}</i> : null}
+      </span>
+      <span className="people-rule">
+        <strong>{ruleOf(pot)}</strong>
+        <em>{pot.kind === 'bounty' ? 'approve each payout' : 'approve each payment'}</em>
+      </span>
+      {wants ? <b className="people-wants">{wants} to let in</b> : null}
+      <span className="people-go" aria-hidden>
+        ›
+      </span>
+    </button>
   )
 }
 
 /**
- * Who has signed a request and who has not. A member whose key is in this
- * browser signs from their own row.
+ * A request's approvals: every member, ticked when they have approved, and
+ * how many are left. A member whose key is in this browser approves here.
  */
-export function Signers({
+export function Approvals({
   pot,
   proposal,
   keys,
@@ -114,50 +92,43 @@ export function Signers({
 }) {
   const have = Math.min(weightOf(pot, proposal), pot.threshold)
   const left = pot.threshold - have
+  const waiting = keys.filter((k) => !approved(proposal, k.address))
+  const mine = waiting.find((k) => k.self)
+  const friends = waiting.filter((k) => !k.self)
   return (
-    <div className="signers">
-      <Meter have={have} need={pot.threshold} />
-      <p className="signers-count">
-        <b>
-          {have} of {pot.threshold} signed
-        </b>
-        <span data-done={!left}>
-          {left ? `${left} more needed` : (proposal.error ?? 'Sending to Tempo…')}
-        </span>
-      </p>
-      <ul className="signers-list">
+    <div className="approvals">
+      <ul className="approvals-seats">
         {activeOf(pot).map((m) => {
-          const key = keys.find((k) => same(k.address, m.address))
-          const on = signed(proposal, m.address)
+          const on = approved(proposal, m.address)
           return (
-            <li key={m.address} className="signer" data-on={on}>
-              <Seat member={m} on={on} />
-              <span className="signer-name">
-                {m.name}
-                <em>
-                  {short(m.address)}
-                  {m.weight > 1 ? ` · counts ×${m.weight}` : ''}
-                </em>
-              </span>
-              {on ? (
-                <span className="signer-state" data-on>
-                  signed ✓
-                </span>
-              ) : key && left ? (
-                <button
-                  className={`chip ${key.self ? 'chip-go' : ''}`}
-                  disabled={busy}
-                  onClick={() => onApprove(key)}
-                >
-                  {key.self ? 'Approve' : `Approve as ${m.name}`}
-                </button>
-              ) : (
-                <span className="signer-state">{left ? 'waiting' : 'not needed'}</span>
-              )}
+            <li key={m.address} data-on={on}>
+              <Seat member={m} on={on} tick />
+              {m.name}
+              {m.weight > 1 ? ` ×${m.weight}` : ''}
             </li>
           )
         })}
       </ul>
+      <p className="approvals-count">
+        <b>
+          {have} of {pot.threshold} approved
+        </b>
+        <span>{left ? `${left} more to send it` : (proposal.error ?? 'Sending…')}</span>
+      </p>
+      {left && mine ? (
+        <Button tone="go" disabled={busy} onClick={() => onApprove(mine)}>
+          Approve
+        </Button>
+      ) : null}
+      {left && friends.length ? (
+        <div className="approvals-friends">
+          {friends.map((k) => (
+            <button key={k.address} className="chip" disabled={busy} onClick={() => onApprove(k)}>
+              Approve as {k.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -177,37 +148,32 @@ export function Caption({
   // The request that has just landed, while the pot breaks.
   sent?: Proposal
 }) {
-  const active = activeOf(pot)
-  const total = active.reduce((sum, m) => sum + m.weight, 0)
   const shown = sent ?? proposal
   const have = shown ? Math.min(weightOf(pot, shown), pot.threshold) : 0
   const left = pot.threshold - have
   return (
     <div className="caption" data-live={Boolean(shown)}>
       <div className="caption-crew">
-        {active.map((m) => (
-          <span key={m.address} className="caption-seat" data-on={signed(shown, m.address)}>
-            <Seat member={m} on={signed(shown, m.address)} />
+        {activeOf(pot).map((m) => (
+          <span key={m.address} className="caption-seat" data-on={approved(shown, m.address)}>
+            <Seat member={m} on={approved(shown, m.address)} />
             {m.name}
           </span>
         ))}
       </div>
       <p className="caption-line">
         {sent ? (
-          <b>Signed and sent in one transaction</b>
+          <b>Approved and sent in one transaction</b>
         ) : proposal ? (
           <>
             <b>
-              {have} of {pot.threshold} signed
+              {have} of {pot.threshold} approved
             </b>
-            {left ? ` · ${left} more to ${doing}` : ' · sending'}
+            <span>{left ? ` · ${left} more to ${doing}` : ' · sending'}</span>
           </>
         ) : (
           <>
-            <b>
-              {pot.threshold} of {total} {unit(pot)}
-            </b>{' '}
-            open this pot
+            <b>{ruleOf(pot)}</b> open this pot
           </>
         )}
       </p>
@@ -221,12 +187,11 @@ const clock = (at: number) =>
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
   })
 
 /**
  * A landed proposal as Tempo recorded it: one transaction from the pot's
- * address, carrying the members' signatures.
+ * address, which carries the members' signatures.
  */
 export function Receipt({ pot, proposal }: { pot: Pot; proposal: Proposal }) {
   const [recorded, setRecorded] = useState<Recorded | null>(null)
@@ -244,54 +209,23 @@ export function Receipt({ pot, proposal }: { pot: Pot; proposal: Proposal }) {
 
   const name = (address: string) =>
     pot.members.find((m) => same(m.address, address))?.name ?? short(address)
-  const pay = proposal.kind === 'pay' ? (proposal.detail as PayDetail) : null
   const wait = failed ? '—' : '…'
   const fee = recorded?.fee
-  const hash = proposal.txHash!
 
   return (
     <div className="receipt">
       <p className="receipt-head">
-        <span>Transaction</span>
+        <span>One transaction on Tempo</span>
         <b>{recorded ? (recorded.ok ? 'confirmed ✓' : 'reverted') : wait}</b>
       </p>
       <dl>
-        <dt>From</dt>
-        <dd>
-          {pot.name} <em>{short(pot.address!)}</em>
-        </dd>
-        {pay ? (
-          <>
-            <dt>To</dt>
-            <dd>
-              {name(pay.to)} <em>{short(pay.to)}</em>
-            </dd>
-            <dt>Amount</dt>
-            <dd>
-              ${Number(pay.amount).toFixed(2)} <em>{currencyOf(pay.token).symbol}</em>
-            </dd>
-          </>
-        ) : (
-          <>
-            <dt>Does</dt>
-            <dd>
-              {(proposal.detail as ConfigDetail).summary} <em>updateConfig</em>
-            </dd>
-          </>
-        )}
         <dt>Signed by</dt>
-        <dd>
-          {proposal.approvals.map(name).join(' + ')}{' '}
-          <em>
-            {proposal.approvals.length}{' '}
-            {proposal.approvals.length === 1 ? 'signature' : 'signatures'}
-          </em>
-        </dd>
+        <dd>{proposal.approvals.map(name).join(' + ')}</dd>
         <dt>Fee</dt>
         <dd>
           {fee ? (
             <>
-              ${dollars(fee.amount).toFixed(6)} <em>paid in {currencyOf(fee.token).symbol}</em>
+              ${dollars(fee.amount).toFixed(6)} <em>{currencyOf(fee.token).symbol}</em>
             </>
           ) : (
             wait
@@ -308,15 +242,14 @@ export function Receipt({ pot, proposal }: { pot: Pot; proposal: Proposal }) {
             wait
           )}
         </dd>
-        <dt>Hash</dt>
-        <dd>
-          <em>
-            {hash.slice(0, 14)}…{hash.slice(-10)}
-          </em>
-        </dd>
       </dl>
-      <a className="chip" href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer">
-        Open in the explorer ↗
+      <a
+        className="chip"
+        href={`${explorer}/tx/${proposal.txHash}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        See it in the explorer ↗
       </a>
     </div>
   )

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
 import { currencies, currencyOf, type Glaze } from '../../shared/money'
 import type { Bounty, ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
-import { api, dollars, forget, known, remember, short, usd } from './api'
+import { api, dollars, explorer, forget, known, remember, short, usd } from './api'
 import {
   asMember,
   createLocal,
@@ -18,9 +18,9 @@ import {
   sign,
 } from './keys'
 import type { Shell } from './main'
-import { Account, Caption, Receipt, Signers, weightOf as signedWeight } from './multisig'
+import { Approvals, Caption, People, Receipt, weightOf as signedWeight } from './multisig'
 import { setKnock, withDirector } from './Scene'
-import { Action, Button, Face, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
+import { Button, Face, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -482,7 +482,7 @@ function Open({ pot, busy, run, say, go }: Props) {
     if (!id || !open.some((p) => p.id === id)) return
     linked.current = null
     setPicked(id)
-    document.getElementById(`request-${id}`)?.scrollIntoView({ block: 'center' })
+    document.getElementById(`request-${id}`)?.scrollIntoView({ block: 'nearest' })
   }, [open])
   const who = (address: string) => pot.members.find((m) => same(m.address, address))?.name
   const paying = currencyOf(token ?? pot.balances[0]?.token)
@@ -599,9 +599,6 @@ function Open({ pot, busy, run, say, go }: Props) {
   }, [pot.id])
 
   const empty = pot.balance === '0'
-  const subtitle = isBounty
-    ? 'Bounties, paid when the maintainers sign'
-    : 'Shared money that moves when enough of you sign'
 
   return (
     <Page
@@ -620,12 +617,14 @@ function Open({ pot, busy, run, say, go }: Props) {
 
       <div className="intro">
         <h1 className="title">{pot.name}</h1>
-        <p className="lede">{busy ?? subtitle}</p>
         <p className="balance" data-dim={pot.balance == null}>
           <small>$</small>
           {usd(pot.balance)}
         </p>
-        {pot.balances.length > 1 ? (
+        {/* One line: what the pot holds, or what it is doing now. */}
+        {busy ? (
+          <p className="held">{busy}</p>
+        ) : (
           <ul className="held">
             {pot.balances.map((b) => (
               <li key={b.token}>
@@ -634,36 +633,94 @@ function Open({ pot, busy, run, say, go }: Props) {
               </li>
             ))}
           </ul>
-        ) : null}
+        )}
       </div>
 
-      <Account
-        pot={pot}
-        onOpen={() => setSheet('members')}
-        onCopy={() => copy(pot.address!, say, 'Address')}
-      />
+      {open.length ? (
+        <ul className="requests">
+          {open.map((p) => {
+            const detail = p.detail as PayDetail
+            return (
+              <li key={p.id} id={`request-${p.id}`} className="request" data-focus={p === focus}>
+                <p className="request-title">{title(p)}</p>
+                <p className="request-meta">
+                  {p.kind === 'pay' ? `${currencyOf(detail.token).symbol} · ` : ''}
+                  {p.kind === 'pay' && detail.memo ? `${detail.memo} · ` : ''}
+                  asked by{' '}
+                  {detail.asker ? `${detail.asker} in the chat` : (who(p.by) ?? short(p.by))} ·{' '}
+                  {ago(p.createdAt)}
+                </p>
+                <Approvals
+                  pot={pot}
+                  proposal={p}
+                  keys={voters}
+                  busy={Boolean(busy)}
+                  onApprove={(key) => approve(p, key)}
+                />
+                <div className="request-acts">
+                  <span>Ask the others</span>
+                  <a
+                    className="chip"
+                    href={whatsapp(requestLink(p), `Approve: ${title(p)}`)}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    WhatsApp
+                  </a>
+                  <button
+                    className="chip"
+                    onClick={() => share(requestLink(p), `Approve: ${title(p)}`, say)}
+                  >
+                    Share
+                  </button>
+                  {proposer && same(p.by, proposer.address) ? (
+                    <button
+                      className="quiet"
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        run('Cancelling…', () =>
+                          api(`/proposals/${p.id}/cancel`, { by: proposer.address }),
+                        )
+                      }
+                    >
+                      cancel
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+
+      <People pot={pot} wants={proposer ? pending.length : 0} onOpen={() => setSheet('members')} />
 
       {proposer ? (
-        <div className="actions">
-          <Action sign="add" label="Add money" onClick={() => setSheet('add')} />
-          {isBounty ? (
-            <Action sign="bounty" label="Post bounty" onClick={() => setSheet('bounty')} />
-          ) : (
-            <Action sign="pay" label="Pay" disabled={empty} onClick={() => setSheet('pay')} />
-          )}
-          <Action
-            sign="invite"
-            label="Invite"
-            onClick={() =>
-              share(`${location.origin}/p/${pot.id}`, `Join our pot “${pot.name}”`, say)
-            }
-          />
-          <Action
-            sign="members"
-            label={pending.length ? `Members · ${pending.length}` : 'Members'}
-            onClick={() => setSheet('members')}
-          />
-        </div>
+        <>
+          <div className="pair">
+            {isBounty ? (
+              <Button tone="go" onClick={() => setSheet('bounty')}>
+                Post a bounty
+              </Button>
+            ) : (
+              <Button
+                tone={open.length ? 'plain' : 'go'}
+                disabled={empty}
+                onClick={() => setSheet('pay')}
+              >
+                Pay
+              </Button>
+            )}
+            <Button onClick={() => setSheet('add')}>Add money</Button>
+          </div>
+          {!isBounty && !pot.proposals.length ? (
+            <p className="fine">
+              {empty
+                ? 'Add money first. Then press Pay to ask the group.'
+                : `Press Pay to ask the group. The money moves when ${rule(pot)} approve.`}
+            </p>
+          ) : null}
+        </>
       ) : mine.length ? (
         <p className="note">You asked to join. The members have to let you in.</p>
       ) : isBounty ? (
@@ -684,120 +741,6 @@ function Open({ pot, busy, run, say, go }: Props) {
           Ask to join this pot
         </Button>
       )}
-
-      {open.length ? (
-        <Section title="Waiting for signatures" count={open.length}>
-          <ul className="requests">
-            {open.map((p) => {
-              const detail = p.detail as PayDetail
-              return (
-                <li key={p.id} id={`request-${p.id}`} className="request" data-focus={p === focus}>
-                  <p className="request-title">{title(p)}</p>
-                  <p className="request-meta">
-                    {p.kind === 'pay' ? `${currencyOf(detail.token).symbol} · ` : ''}
-                    {p.kind === 'pay' && detail.memo ? `${detail.memo} · ` : ''}
-                    asked by{' '}
-                    {detail.asker
-                      ? `${detail.asker} in the chat`
-                      : (who(p.by) ?? short(p.by))} · {ago(p.createdAt)}
-                  </p>
-                  <Signers
-                    pot={pot}
-                    proposal={p}
-                    keys={voters}
-                    busy={Boolean(busy)}
-                    onApprove={(key) => approve(p, key)}
-                  />
-                  <div className="request-acts">
-                    <button
-                      className="chip"
-                      onClick={() => share(requestLink(p), `Approve: ${title(p)}`, say)}
-                    >
-                      Share
-                    </button>
-                    <a
-                      className="chip"
-                      href={whatsapp(requestLink(p), `Approve: ${title(p)}`)}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      WhatsApp
-                    </a>
-                    {proposer && same(p.by, proposer.address) ? (
-                      <button
-                        className="quiet"
-                        disabled={Boolean(busy)}
-                        onClick={() =>
-                          run('Cancelling…', () =>
-                            api(`/proposals/${p.id}/cancel`, { by: proposer.address }),
-                          )
-                        }
-                      >
-                        cancel
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-        </Section>
-      ) : null}
-
-      {proposer && !sent ? (
-        <Section title="Getting started">
-          <ol className="steps steps-do">
-            <Step n={1} done={!empty} title="Put money in">
-              {empty ? (
-                <button className="chip chip-go" disabled={Boolean(busy)} onClick={fund}>
-                  Get test money
-                </button>
-              ) : null}
-            </Step>
-            {isBounty ? (
-              <>
-                <Step n={2} done={pot.bounties.length > 0} title="Post a bounty">
-                  {!pot.bounties.length ? (
-                    <button className="chip chip-go" onClick={() => setSheet('bounty')}>
-                      Post a bounty
-                    </button>
-                  ) : null}
-                </Step>
-                <Step
-                  n={3}
-                  done={pot.bounties.some((b) => b.claims.length > 0)}
-                  title="Share this page so people can claim it"
-                >
-                  {pot.bounties.length ? (
-                    <button
-                      className="chip"
-                      onClick={() => copy(location.href, say, 'Link to this pot')}
-                    >
-                      Copy link
-                    </button>
-                  ) : null}
-                </Step>
-              </>
-            ) : (
-              <Step n={2} done={pot.proposals.length > 0} title="Ask the group to pay someone">
-                {!empty && !pot.proposals.length ? (
-                  <button className="chip chip-go" onClick={() => setSheet('pay')}>
-                    Pay someone
-                  </button>
-                ) : null}
-              </Step>
-            )}
-            <Step n={isBounty ? 4 : 3} done={false} title={`Get ${rule(pot)} to approve`}>
-              {open.length ? (
-                <p>
-                  Press Approve above, or knock on the pot.
-                  {pot.demo ? ' Then approve as Bea or Caio: their keys are in this browser.' : ''}
-                </p>
-              ) : null}
-            </Step>
-          </ol>
-        </Section>
-      ) : null}
 
       {isBounty ? (
         <Section title="Bounties" count={board.length}>
@@ -890,13 +833,13 @@ function Open({ pot, busy, run, say, go }: Props) {
             {past.map((p) => (
               <li key={p.id} className="item item-wrap" data-status={p.status}>
                 <span className="item-main">
-                  {title(p)}
+                  {p.status === 'sent' ? title(p).replace(/^Pay /, 'Paid ') : title(p)}
                   <em>
                     {p.kind === 'pay' && (p.detail as PayDetail).memo
                       ? `${(p.detail as PayDetail).memo} · `
                       : ''}
                     {p.status === 'sent'
-                      ? `signed by ${p.approvals.map((a) => who(a) ?? short(a)).join(' + ')} · ${ago(p.createdAt)}`
+                      ? `approved by ${p.approvals.map((a) => who(a) ?? short(a)).join(' + ')} · ${ago(p.createdAt)}`
                       : p.status === 'void'
                         ? 'cancelled'
                         : `failed · ${p.error ?? ''}`}
@@ -1171,6 +1114,16 @@ function Open({ pot, busy, run, say, go }: Props) {
             Copy invite link
           </Button>
           <Telegram chat={pot.chat} />
+          {/* The pot on Tempo: one account that the members sign for together. */}
+          <p className="address-line">
+            <span>Multisig account on Tempo</span>
+            <button onClick={() => copy(pot.address!, say, 'Address')} title="Copy the address">
+              {short(pot.address!)}
+            </button>
+            <a href={`${explorer}/address/${pot.address}`} target="_blank" rel="noreferrer">
+              explorer ↗
+            </a>
+          </p>
           <button className="quiet" onClick={() => setSheet('delete')}>
             {creatorToken ? 'delete pot' : 'remove from my list'}
           </button>

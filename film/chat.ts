@@ -3,8 +3,7 @@
 // signature. The chat screen is drawn for the film: it shows the link's real
 // preview, but it is not a capture of a chat app.
 
-const action = (n: number) => `document.querySelectorAll('.action')[${n}]`
-const top = "scrollTo({ top: 0, behavior: 'smooth' })"
+const pay = "document.querySelectorAll('.pair .button')[0]"
 const show = (what: string, block = 'end') =>
   `document.querySelector('${what}').scrollIntoView({ block: '${block}', behavior: 'smooth' })`
 
@@ -42,6 +41,14 @@ function renameStored() {
         .replaceAll('"Demo pot"', '"Lisbon trip"')
         .replaceAll('"name":"You"', '"name":"Ana"'),
     )
+}
+
+// Ana's phone holds Ana's key and no other. The demo friends' keys wait for
+// their own phones.
+function onlyAna() {
+  const keys = JSON.parse(localStorage.getItem('pot:keys')!) as { self: boolean }[]
+  localStorage.setItem('rec:friends', JSON.stringify(keys.filter((k) => !k.self)))
+  localStorage.setItem('pot:keys', JSON.stringify(keys.filter((k) => k.self)))
 }
 
 // The group chat, as Bea's phone shows it.
@@ -115,8 +122,8 @@ async function chat() {
 
 // Bea's phone holds Bea's key and no other.
 function becomeBea() {
-  const keys = JSON.parse(localStorage.getItem('pot:keys')!) as { name: string; self: boolean }[]
-  const bea = keys.find((k) => k.name === 'Bea')!
+  const friends = JSON.parse(localStorage.getItem('rec:friends')!) as { name: string }[]
+  const bea = friends.find((k) => k.name === 'Bea')!
   localStorage.setItem('pot:keys', JSON.stringify([{ ...bea, self: true }]))
   location.href = document.getElementById('rec-chat')!.dataset.link!
 }
@@ -125,7 +132,7 @@ const call = (fn: Function, ...args: unknown[]) =>
   `(${fn.toString()})(${args.map((a) => JSON.stringify(a)).join(',')})`
 
 const ready =
-  "document.querySelector('.scene[data-state=ready]') && document.querySelector('.account')"
+  "document.querySelector('.scene[data-state=ready]') && document.querySelector('.people')"
 
 export const steps = [
   { until: "document.querySelector('.pair .button') && document.querySelector('canvas')" },
@@ -134,10 +141,10 @@ export const steps = [
     js: `(async () => { ${call(rename)}; document.querySelector('.button-go').click(); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll('.sheet .quiet')].find((x) => /browser key/.test(x.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.sheet-head .quiet').click(); await new Promise((r) => setTimeout(r, 500)); document.querySelectorAll('.pair .button')[1].click(); return 'building' })()`,
   },
   {
-    until: "location.pathname.startsWith('/p/') && document.querySelector('.account')",
+    until: "location.pathname.startsWith('/p/') && document.querySelector('.people')",
     timeout: 90000,
   },
-  { js: `${call(renameStored)}; location.reload(); 'renamed'` },
+  { js: `${call(renameStored)}; ${call(onlyAna)}; location.reload(); 'renamed'` },
   { wait: 1500 },
   { until: ready, timeout: 60000 },
   {
@@ -147,7 +154,7 @@ export const steps = [
   { begin: true },
   { wait: 2400, say: 'pot' },
 
-  { click: action(1), say: 'pay' },
+  { click: pay, say: 'pay' },
   { wait: 700 },
   { type: '48' },
   { wait: 250 },
@@ -160,20 +167,14 @@ export const steps = [
   { speed: 3 },
   { until: "document.querySelector('.request')", timeout: 40000 },
   { speed: 1, say: 'request is open' },
-  { wait: 1300 },
-  { js: show('.request') },
-  { wait: 2200 },
+  { wait: 2600 },
 
-  { click: "document.querySelector('.signer .chip-go')", say: 'ana signs' },
+  { click: "document.querySelector('.approvals .button-go')", say: 'ana signs' },
   { wait: 300 },
   { speed: 2 },
-  { until: "document.querySelector('.signer[data-on=true]')", timeout: 40000 },
+  { until: "document.querySelector('.approvals-seats li[data-on=true]')", timeout: 40000 },
   { speed: 1, say: 'one of two' },
-  { wait: 1100 },
-  { js: top },
-  { wait: 2600 },
-  { js: show('.request') },
-  { wait: 1200 },
+  { wait: 2800 },
 
   // The tap is shown, not sent: the real button leaves for WhatsApp.
   { move: "document.querySelector('.request-acts a.chip')", say: 'to the chat' },
@@ -193,14 +194,13 @@ export const steps = [
     until: `${ready} && document.querySelector('.request') && !document.getElementById('rec-chat')`,
     timeout: 60000,
   },
-  { js: `${call(label, 'Bea’s phone')}; ${show('.request')}` },
+  { js: call(label, 'Bea’s phone') },
   { wait: 1500 },
   { speed: 1, say: 'bea has the request' },
   { wait: 2600 },
 
-  { click: "document.querySelector('.signer .chip-go')", say: 'bea signs' },
+  { click: "document.querySelector('.approvals .button-go')", say: 'bea signs' },
   { wait: 500 },
-  { js: top },
   { speed: 2 },
   { until: "document.querySelector('.receipt')", timeout: 60000 },
   { speed: 1, say: 'landed' },

@@ -1,7 +1,7 @@
-// The desktop film: open a demo pot, add money, ask to pay Bea, sign twice,
-// and read the transaction Tempo recorded.
+// The desktop film: open a demo pot, ask to pay Bea, approve twice, and read
+// the transaction Tempo recorded.
 
-const action = (n: number) => `document.querySelectorAll('.action')[${n}]`
+const pay = "document.querySelectorAll('.pair .button')[0]"
 
 // A resting place for the pointer, beside the pot.
 const stage: [number, number] = [610, 470]
@@ -21,24 +21,14 @@ export const steps = [
   { wait: 500 },
   { speed: 7 },
   {
-    until: "location.pathname.startsWith('/p/') && document.querySelector('.account')",
+    until: "location.pathname.startsWith('/p/') && document.querySelector('.people')",
     timeout: 90000,
   },
   { speed: 1, say: 'pot is open' },
   { point: stage },
   { wait: 2200 },
 
-  { click: action(0), say: 'add money' },
-  { wait: 1100 },
-  { click: "document.querySelector('.sheet .button-go')" },
-  { wait: 300 },
-  { speed: 3 },
-  { until: "!document.querySelector('.sheet')", timeout: 40000 },
-  { speed: 1, say: 'money is in' },
-  { point: stage },
-  { wait: 1600 },
-
-  { click: action(1), say: 'pay' },
+  { click: pay, say: 'pay' },
   { wait: 700 },
   { type: '48' },
   { wait: 250 },
@@ -54,17 +44,17 @@ export const steps = [
   {
     js: "document.querySelector('.request').scrollIntoView({ block: 'center', behavior: 'smooth' })",
   },
-  { move: "document.querySelector('.signers-count')" },
+  { move: "document.querySelector('.approvals-count')" },
   { wait: 2600 },
 
-  { click: "document.querySelector('.signer .chip-go')", say: 'you sign' },
+  { click: "document.querySelector('.approvals .button-go')", say: 'you sign' },
   { wait: 300 },
   { speed: 2 },
-  { until: "document.querySelector('.signer[data-on=true]')", timeout: 40000 },
+  { until: "document.querySelector('.approvals-seats li[data-on=true]')", timeout: 40000 },
   { speed: 1, say: 'one of two' },
   { wait: 2800 },
 
-  { click: "document.querySelector('.signer .chip:not(.chip-go)')", say: 'bea signs' },
+  { click: "document.querySelector('.approvals-friends .chip')", say: 'bea signs' },
   { wait: 300 },
   { speed: 2 },
   { until: "document.querySelector('.receipt')", timeout: 60000 },

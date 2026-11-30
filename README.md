@@ -26,10 +26,11 @@ approve it. No seed phrase, no hardware wallet and no contract.
   balance stay the same.
 - Approval is Face ID or Touch ID. Any 3 of 5 friends, or any rule that weights
   and a threshold can express.
-- Every request shows its signers: who signed, who has not, and how many
-  signatures are still needed. The rule, such as 2 of 3, stays on screen with
-  the account's address.
-- A landed request opens as the transaction Tempo recorded: the signers, the
+- The pot screen has one job at a time. It shows the balance, the rule in a
+  line ("Any 2 of 3 approve each payment") and two buttons. An open request
+  comes first: every member with a tick when they approved, how many are
+  left, and one Approve button.
+- A landed request opens as the transaction Tempo recorded: who signed, the
   fee, the block and a link to the explorer.
 - A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
 - A pot can be a bounty board. Its members post bounties, anyone with the link
