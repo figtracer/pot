@@ -213,12 +213,6 @@ ol {
   align-self: flex-start;
 }
 
-/* The way back in for someone who has a passkey: small, at the top right. */
-.panel > .signin {
-  align-self: flex-end;
-  margin-bottom: -8px;
-}
-
 .quiet:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--ink);

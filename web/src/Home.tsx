@@ -151,19 +151,6 @@ export function Home({ go, say }: Shell) {
     <Page color={color}>
       <Switcher go={go} />
 
-      {/* Finds the pots of a passkey, such as those joined on another device. It is always
-          there, so nobody has to wonder where it went. */}
-      {passkeysWork() ? (
-        <button
-          className="quiet signin"
-          title="Find your pots with the passkey you joined them with"
-          disabled={Boolean(busy)}
-          onClick={signIn}
-        >
-          Sign in
-        </button>
-      ) : null}
-
       <div className="intro">
         <h1 className="title">A group chat with a bank account</h1>
         <p className="lede">
@@ -172,9 +159,26 @@ export function Home({ go, say }: Shell) {
         </p>
       </div>
 
-      <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
-        {busy ?? 'Open a pot'}
-      </Button>
+      {/* The two ways in: a new pot, or the pots of a passkey, such as those joined on
+          another device. A browser with no passkeys has only the first. */}
+      {passkeysWork() ? (
+        <div className="pair">
+          <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
+            Open a pot
+          </Button>
+          <Button
+            title="Find your pots with the passkey you joined them with"
+            disabled={Boolean(busy)}
+            onClick={signIn}
+          >
+            {busy ?? 'Sign in'}
+          </Button>
+        </div>
+      ) : (
+        <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
+          {busy ?? 'Open a pot'}
+        </Button>
+      )}
 
       <Section title="How it works">
         <ol className="steps">
