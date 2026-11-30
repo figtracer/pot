@@ -60,9 +60,8 @@ export function cardOf(pot: Pot, requestId?: string | null): Card {
   return {
     title: pot.name,
     text:
-      pot.kind === 'bounty'
-        ? `${balance}${open} open ${open === 1 ? 'bounty' : 'bounties'}. Claim one with a link to your work.`
-        : `${balance}${pot.threshold} of ${active} approve each payment.`,
+      `${balance}${pot.threshold} of ${active} approve each payment.` +
+      (open ? ` ${open} open ${open === 1 ? 'bounty' : 'bounties'} to claim.` : ''),
   }
 }
 

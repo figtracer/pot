@@ -211,6 +211,11 @@ ol {
   align-self: flex-start;
 }
 
+/* A second way out of a sheet, under its main button. */
+.sheet > .quiet {
+  align-self: center;
+}
+
 .quiet:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--ink);

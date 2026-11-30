@@ -63,7 +63,7 @@ export function People({
       </span>
       <span className="people-rule">
         <strong>{ruleOf(pot)}</strong>
-        <em>{pot.kind === 'bounty' ? 'approve each payout' : 'approve each payment'}</em>
+        <em>approve each payment</em>
       </span>
       {wants ? <b className="people-wants">{wants} to let in</b> : null}
       <span className="people-go" aria-hidden>

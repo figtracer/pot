@@ -438,7 +438,7 @@ function Open({ pot, busy, run, say, go }: Props) {
   const [memo, setMemo] = useState('')
   const [token, setToken] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
-  // The forms of a bounty pot: a new bounty, and a claim on one.
+  // The bounty forms: a new bounty, and a claim on one.
   const [task, setTask] = useState({ title: '', link: '' })
   const [claiming, setClaiming] = useState<Bounty | null>(null)
   const [answer, setAnswer] = useState({ name: self()?.name ?? '', address: '', link: '' })
@@ -524,7 +524,6 @@ function Open({ pot, busy, run, say, go }: Props) {
   const paint = (color: Glaze) =>
     run('Repainting…', () => api(`/pots/${pot.id}/color`, { color, by: proposer!.address }))
 
-  const isBounty = pot.kind === 'bounty'
   const board = pot.bounties.filter((b) => b.status === 'open' || b.status === 'paying')
 
   const post = () =>
@@ -699,22 +698,16 @@ function Open({ pot, busy, run, say, go }: Props) {
       {proposer ? (
         <>
           <div className="pair">
-            {isBounty ? (
-              <Button tone="go" onClick={() => setSheet('bounty')}>
-                Post a bounty
-              </Button>
-            ) : (
-              <Button
-                tone={open.length ? 'plain' : 'go'}
-                disabled={empty}
-                onClick={() => setSheet('pay')}
-              >
-                Pay
-              </Button>
-            )}
+            <Button
+              tone={open.length ? 'plain' : 'go'}
+              disabled={empty}
+              onClick={() => setSheet('pay')}
+            >
+              Pay
+            </Button>
             <Button onClick={() => setSheet('add')}>Add money</Button>
           </div>
-          {!isBounty && !pot.proposals.length ? (
+          {!pot.proposals.length && !board.length ? (
             <p className="fine">
               {empty
                 ? 'Add money first. Then press Pay to ask the group.'
@@ -724,7 +717,7 @@ function Open({ pot, busy, run, say, go }: Props) {
         </>
       ) : mine.length ? (
         <p className="note">You asked to join. The members have to let you in.</p>
-      ) : isBounty ? (
+      ) : board.length ? (
         <>
           <p className="note">
             This pot pays for work. Claim a bounty below with a link to what you did, and the
@@ -743,88 +736,82 @@ function Open({ pot, busy, run, say, go }: Props) {
         </Button>
       )}
 
-      {isBounty ? (
+      {board.length ? (
         <Section title="Bounties" count={board.length}>
-          {board.length ? (
-            <ul className="requests">
-              {board.map((b) => (
-                <li key={b.id} className="request">
-                  <p className="request-title">
-                    {b.title}
-                    {b.link ? (
-                      <a className="out" href={b.link} target="_blank" rel="noreferrer">
-                        ↗
-                      </a>
-                    ) : null}
-                  </p>
-                  <p className="request-meta">
-                    ${usd(String(Math.round(Number(b.amount) * 1e6)))} {currencyOf(b.token).symbol}{' '}
-                    · posted by {who(b.by) ?? short(b.by)} · {ago(b.createdAt)}
-                  </p>
-                  {b.claims.length ? (
-                    <ul className="list claims">
-                      {b.claims.map((c) => (
-                        <li key={c.id} className="item">
-                          <span className="item-main">
-                            {c.name}
-                            <em>{short(c.address)}</em>
-                          </span>
-                          <a className="item-side" href={c.link} target="_blank" rel="noreferrer">
-                            work ↗
-                          </a>
-                          {b.claimId === c.id ? (
-                            <span className="item-side">paying</span>
-                          ) : proposer && b.status === 'open' ? (
-                            <button
-                              className="chip chip-go"
-                              disabled={Boolean(busy)}
-                              onClick={() => propose({ kind: 'pay', bounty: b.id, claim: c.id })}
-                            >
-                              Pay
-                            </button>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="request-wait">No claims yet.</p>
-                  )}
-                  <div className="request-acts">
-                    {b.status === 'paying' ? (
-                      <span className="request-wait">The payout waits for approval below.</span>
-                    ) : !proposer ? (
-                      <button
-                        className="chip chip-go"
-                        onClick={() => {
-                          setClaiming(b)
-                          setSheet('claim')
-                        }}
-                      >
-                        Claim this bounty
-                      </button>
-                    ) : null}
-                    {proposer && b.status === 'open' ? (
-                      <button
-                        className="quiet"
-                        disabled={Boolean(busy)}
-                        onClick={() =>
-                          run('Closing…', () =>
-                            api(`/bounties/${b.id}/close`, { by: proposer.address }),
-                          )
-                        }
-                      >
-                        close
-                      </button>
-                    ) : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="fine">
-              {proposer ? 'No open bounties. Post one.' : 'No open bounties right now.'}
-            </p>
-          )}
+          <ul className="requests">
+            {board.map((b) => (
+              <li key={b.id} className="request">
+                <p className="request-title">
+                  {b.title}
+                  {b.link ? (
+                    <a className="out" href={b.link} target="_blank" rel="noreferrer">
+                      ↗
+                    </a>
+                  ) : null}
+                </p>
+                <p className="request-meta">
+                  ${usd(String(Math.round(Number(b.amount) * 1e6)))} {currencyOf(b.token).symbol} ·
+                  posted by {who(b.by) ?? short(b.by)} · {ago(b.createdAt)}
+                </p>
+                {b.claims.length ? (
+                  <ul className="list claims">
+                    {b.claims.map((c) => (
+                      <li key={c.id} className="item">
+                        <span className="item-main">
+                          {c.name}
+                          <em>{short(c.address)}</em>
+                        </span>
+                        <a className="item-side" href={c.link} target="_blank" rel="noreferrer">
+                          work ↗
+                        </a>
+                        {b.claimId === c.id ? (
+                          <span className="item-side">paying</span>
+                        ) : proposer && b.status === 'open' ? (
+                          <button
+                            className="chip chip-go"
+                            disabled={Boolean(busy)}
+                            onClick={() => propose({ kind: 'pay', bounty: b.id, claim: c.id })}
+                          >
+                            Pay
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="request-wait">No claims yet.</p>
+                )}
+                <div className="request-acts">
+                  {b.status === 'paying' ? (
+                    <span className="request-wait">The payout waits for approval above.</span>
+                  ) : !proposer ? (
+                    <button
+                      className="chip chip-go"
+                      onClick={() => {
+                        setClaiming(b)
+                        setSheet('claim')
+                      }}
+                    >
+                      Claim this bounty
+                    </button>
+                  ) : null}
+                  {proposer && b.status === 'open' ? (
+                    <button
+                      className="quiet"
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        run('Closing…', () =>
+                          api(`/bounties/${b.id}/close`, { by: proposer.address }),
+                        )
+                      }
+                    >
+                      close
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            ))}
+          </ul>
         </Section>
       ) : null}
 
@@ -951,6 +938,10 @@ function Open({ pot, busy, run, say, go }: Props) {
           <Button tone="go" disabled={!ready || Boolean(busy)} onClick={pay}>
             {busy ?? 'Ask the group'}
           </Button>
+          {/* A bounty is a payment that waits for someone to claim it. */}
+          <button className="quiet" onClick={() => setSheet('bounty')}>
+            Or post it as a bounty
+          </button>
         </Sheet>
       ) : null}
 

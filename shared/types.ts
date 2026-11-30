@@ -91,8 +91,6 @@ export type Pot = {
   balances: { token: Address; amount: string }[]
   // The glaze of the pot, a key of `glazes`.
   color: string
-  // A `bounty` pot shows its bounties to anyone with the link.
-  kind: 'group' | 'bounty'
   // The title of the Telegram chat this pot lives in, or null.
   chat: string | null
   bounties: Bounty[]

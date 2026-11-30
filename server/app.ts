@@ -90,7 +90,6 @@ type PotRow = {
   config: string | null
   threshold: number
   color: string | null
-  kind: Pot['kind'] | null
 }
 type MemberRow = Member & { pot_id: string; credential_id: string; public_key: string }
 type ProposalRow = {
@@ -141,7 +140,8 @@ export function createApi(
     retryMs?: number
   } = {},
 ) {
-  // Stores made before pots had a colour or a kind gain the columns here.
+  // Stores made before pots had a colour gain the column here. Nothing reads `kind` now: a pot
+  // was once for friends or for bounties. The column stays so that old stores keep their shape.
   for (const column of [
     "color TEXT NOT NULL DEFAULT 'cream'",
     "kind TEXT NOT NULL DEFAULT 'group'",
@@ -307,7 +307,6 @@ export function createApi(
         // Largest first; equal amounts keep the order of `currencies`.
         .sort((a, b) => Number(BigInt(b.amount) - BigInt(a.amount))),
       color: row.color ?? 'cream',
-      kind: row.kind ?? 'group',
       bounties: bountiesOf(potId),
       chat: bot?.chat(potId) ?? null,
       members: memberRows(potId)
@@ -543,14 +542,13 @@ export function createApi(
     const potId = id(10)
     const creatorToken = id(24)
     db.run(
-      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color, kind) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?, ?)",
+      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?)",
       potId,
       text(body.name, 32),
       body.demo ? 1 : 0,
       creatorToken,
       Date.now(),
       isGlaze(body.color) ? body.color : 'cream',
-      body.kind === 'bounty' ? 'bounty' : 'group',
     )
     addMember(potId, newMember(body.member ?? {}), 'active')
     // A pot opened from a chat's setup link lives in that chat.

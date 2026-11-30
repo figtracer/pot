@@ -108,8 +108,9 @@ not on the chain, and any member can change it.
 
 ## Bounties
 
-A pot made for bounties shows its board to anyone with the link. A member posts
-a bounty: a task, an amount and a currency. This moves no money. Anyone can
+There is one kind of pot, and any pot can post a bounty. A pot with open
+bounties shows them to anyone with the link. A member posts a bounty from the
+Pay sheet: a task, an amount and a currency. This moves no money. Anyone can
 claim it with a name, a link to their work and an address to pay. A member then
 asks the group to pay one claim, which is an ordinary payment proposal that
 carries the bounty's id, so the same approvals and the same checks apply. The

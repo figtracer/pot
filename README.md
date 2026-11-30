@@ -33,8 +33,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - A landed request opens as the transaction Tempo recorded: who signed, the
   fee, the block and a link to the explorer.
 - A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
-- A pot can be a bounty board. Its members post bounties, anyone with the link
-  claims one with a link to their work, and the members approve the payout.
+- Any pot can post a bounty, from the Pay sheet. Anyone with the link claims it
+  with a link to their work, and the members approve the payout. There is one
+  kind of pot.
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
   there can ask the bot in plain words to pay someone. The bot holds no key: it
   can only ask, and the members still approve on their own devices.

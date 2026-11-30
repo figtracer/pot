@@ -200,12 +200,10 @@ test('a bounty pot pays the claim its members approve', async () => {
 
   const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
     name: 'foundry bounties',
-    kind: 'bounty',
     member: ana.member,
   })
   await call(`/pots/${id}/members`, bruno.member)
   let pot = await call(`/pots/${id}/seal`, { threshold: 2, creatorToken })
-  expect(pot.kind).toBe('bounty')
   pot = await call(`/pots/${id}/fund`, {})
 
   // Only a member can post a bounty.
