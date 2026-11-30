@@ -16,7 +16,9 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 export function describe(pot: Pot, proposal: Proposal) {
   if (proposal.kind !== 'pay') return (proposal.detail as ConfigDetail).summary
   const detail = proposal.detail as PayDetail
-  const member = pot.members.find((m) => same(m.address, detail.to))
+  // Only an active member has a name here. A person who only asked to join picks their own
+  // name, so a payee could pass as a member.
+  const member = pot.members.find((m) => m.status === 'active' && same(m.address, detail.to))
   const payee = same(detail.to, SHOP)
     ? 'the shop'
     : (member?.name ?? `${detail.to.slice(0, 6)}…${detail.to.slice(-4)}`)

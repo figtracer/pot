@@ -498,14 +498,28 @@ export function createApi(
     return c.json(await view(row.id))
   })
 
-  // Deletes a pot for every member. Only its creator can. The account stays
-  // on Tempo with its money: the app only forgets how to reach it.
+  // Deletes a pot for every member. Only its creator can, and only while the pot holds no
+  // money: the stored configuration is the one way to reach the account, since Tempo keeps
+  // just its hash. A demo pot holds test money, so it can go at any time.
   api.post('/pots/:id/delete', async (c) => {
     const row = potRow(c.req.param('id'))
     const body = await c.req.json()
     if (body.creatorToken !== row.creator_token)
       throw new Refusal('Only the person who opened the pot can delete it.', 403)
-    await bot?.say(row.id, `“${row.name}” was deleted.`)
+    if (row.address && !row.demo) {
+      // Read the balance again, not from the short cache.
+      balances.delete(row.address)
+      const held = await balancesOf(row.address)
+      if (!held)
+        throw new Refusal('Tempo did not answer, so the balance is not known. Try again.', 409)
+      const total = held.reduce((sum, b) => sum + BigInt(b.amount), 0n)
+      if (total > 0n)
+        throw new Refusal(
+          `This pot still holds $${(Number(total) / 1e6).toFixed(2)}. Pay it out first, then delete it.`,
+          409,
+        )
+    }
+    await bot?.say(row.id, `“${escape(row.name)}” was deleted.`)
     const mine = '(SELECT id FROM proposals WHERE pot_id = ?)'
     db.run(`DELETE FROM approvals WHERE proposal_id IN ${mine}`, row.id)
     db.run(`DELETE FROM chat_posts WHERE proposal_id IN ${mine}`, row.id)

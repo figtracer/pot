@@ -47,14 +47,26 @@ export function PotPage({ id, go, say }: Shell & { id: string }) {
   const [missing, setMissing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
 
+  // False once the page is left. An answer that comes after that changes nothing, so a pot
+  // that was just deleted or taken off the list does not come back.
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+
   const load = useCallback(
     () =>
       api(`/pots/${id}`)
         .then((next) => {
+          if (!live.current) return
           setPot(next)
           remember({ id: next.id, name: next.name, color: next.color })
         })
         .catch((error: { status?: number }) => {
+          if (!live.current) return
           // A pot that its creator deleted leaves the page and this browser's list.
           if (error.status === 404) {
             forget(id)
@@ -114,8 +126,12 @@ type Props = {
   go: Shell['go']
 }
 
+/** Copies text. Where the browser has no clipboard, or refuses, it rejects. */
+const toClipboard = (text: string) =>
+  navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('none'))
+
 function copy(text: string, say: Shell['say'], what: string) {
-  navigator.clipboard.writeText(text).then(
+  toClipboard(text).then(
     () => say(`${what} copied.`),
     () => say(text),
   )
@@ -134,7 +150,7 @@ function AddressBox({ address, say }: { address: string; say: Shell['say'] }) {
       title="Copy the address"
       aria-label={`Copy the address ${address}`}
       onClick={() =>
-        navigator.clipboard.writeText(address).then(
+        toClipboard(address).then(
           () => setCopied((n) => n + 1),
           // No clipboard here: show the address, so it can be copied by hand.
           () => say(address),
@@ -428,15 +444,30 @@ function DeleteSheet({
     }
   }
 
+  // A real pot with money in it stays: its stored configuration is the only way to reach
+  // that money, so the server refuses to delete it.
+  if (creatorToken && funded && !pot.demo)
+    return (
+      <Sheet title="Pay the money out first" onClose={onClose}>
+        <p className="fine">
+          “{pot.name}” holds ${usd(pot.balance)}. A pot with money in it cannot be deleted, because
+          that would lock the money for good. Pay it out, then delete the pot.
+        </p>
+        <Button tone="go" onClick={onClose}>
+          Keep it
+        </Button>
+      </Sheet>
+    )
+
   return (
     <Sheet title={creatorToken ? 'Delete this pot?' : 'Remove this pot?'} onClose={onClose}>
       {creatorToken ? (
         <p className="fine">
           “{pot.name}” goes away for every member, and this cannot be undone.
           {pot.address
-            ? funded
-              ? ` Its account stays on Tempo with the $${usd(pot.balance)} in it, and the app can no longer move that money.`
-              : ' Its account stays on Tempo.'
+            ? pot.demo && funded
+              ? ` Its test money, $${usd(pot.balance)}, stays in its account on Tempo.`
+              : ' Its empty account stays on Tempo.'
             : ''}
         </p>
       ) : (
@@ -471,6 +502,9 @@ function Open({ pot, busy, run, say, go }: Props) {
   const [memo, setMemo] = useState('')
   const [token, setToken] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  // The Add money sheet has its own amount and currency, apart from the Pay sheet's.
+  const [adding, setAdding] = useState('')
+  const [addToken, setAddToken] = useState<string | null>(null)
 
   const open = useMemo(
     () =>
@@ -514,8 +548,15 @@ function Open({ pot, busy, run, say, go }: Props) {
     setPicked(id)
     document.getElementById(`request-${id}`)?.scrollIntoView({ block: 'nearest' })
   }, [open])
-  const who = (address: string) => pot.members.find((m) => same(m.address, address))?.name
-  const paying = currencyOf(token ?? pot.balances[0]?.token)
+  // Only an active member has a name here. A person who only asked to join picked their own
+  // name, so an address must not pass as a member through it.
+  const who = (address: string) =>
+    pot.members.find((m) => m.status === 'active' && same(m.address, address))?.name
+  // A payment is in a currency the pot holds: the one picked, or else the largest.
+  const paying = currencyOf(
+    pot.balances.find((b) => same(b.token, token ?? ''))?.token ?? pot.balances[0]?.token,
+  )
+  const sending = currencyOf(addToken ?? undefined)
   const ready = /^\d{1,9}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0 && isAddress(to)
 
   const propose = (body: Record<string, unknown>) =>
@@ -547,22 +588,24 @@ function Open({ pot, busy, run, say, go }: Props) {
 
   // A real pot takes money from anyone's wallet. Tempo Wallet opens with the amount, the
   // currency and the pot's address, and the person approves the transfer there.
-  const sendable = /^\d{1,9}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0
+  const sendable = /^\d{1,9}(\.\d{1,6})?$/.test(adding) && Number(adding) > 0
   const sendIn = () =>
     run('Waiting for Tempo Wallet…', async () => {
       await send({
-        amount,
+        amount: adding,
         to: pot.address!,
-        token: paying.token,
+        token: sending.token,
         note: `Into “${pot.name}”`,
-      }).catch((error: Error) => {
-        // The person closed Tempo's window: say what that means for the money.
-        throw /closed|cancel|reject/i.test(error?.message ?? '')
+      }).catch((error: Error & { code?: string }) => {
+        // The person closed Tempo's window or refused there: say what that means for the money.
+        throw error?.name === 'AbortError' ||
+          error?.code === 'access_denied' ||
+          /closed|cancel|reject|denied/i.test(error?.message ?? '')
           ? new Error('Nothing was sent.')
           : error
       })
       setSheet(null)
-      setAmount('')
+      setAdding('')
       say('Sent. The pot shows it in a moment.')
       return api(`/pots/${pot.id}`)
     })
@@ -822,10 +865,10 @@ function Open({ pot, busy, run, say, go }: Props) {
                 <input
                   autoFocus
                   inputMode="decimal"
-                  value={amount}
+                  value={adding}
                   placeholder="0"
                   onChange={(e) =>
-                    setAmount(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))
+                    setAdding(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))
                   }
                 />
               </label>
@@ -833,8 +876,8 @@ function Open({ pot, busy, run, say, go }: Props) {
                 {currencies.map((c) => (
                   <button
                     key={c.token}
-                    data-on={same(c.token, paying.token)}
-                    onClick={() => setToken(c.token)}
+                    data-on={same(c.token, sending.token)}
+                    onClick={() => setAddToken(c.token)}
                   >
                     <i style={{ background: c.color }} />
                     {c.symbol}
@@ -842,13 +885,13 @@ function Open({ pot, busy, run, say, go }: Props) {
                 ))}
               </div>
               <Button tone="go" disabled={!sendable || Boolean(busy)} onClick={sendIn}>
-                {busy ?? `Send ${paying.symbol} from Tempo Wallet`}
+                {busy ?? `Send ${sending.symbol} from Tempo Wallet`}
               </Button>
               <p className="fine">
                 Tempo Wallet opens with the amount and this pot's address. You approve the transfer
                 there. Anyone can add money, not only members.
               </p>
-              <p className="fine">Or send {paying.symbol} on Tempo to the pot's address:</p>
+              <p className="fine">Or send {sending.symbol} on Tempo to the pot's address:</p>
               <AddressBox address={pot.address!} say={say} />
             </>
           )}

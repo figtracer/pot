@@ -16,6 +16,11 @@ let loading: Promise<Wallet> | null = null
 export const prepare = () =>
   (loading ??= import('accounts').then(
     ({ Accounts }) => (wallet = Accounts.create({ chain: 'testnet' })),
+    (error) => {
+      // A failed load must not stick: the next press tries again.
+      loading = null
+      throw error
+    },
   ))
 
 /** Opens Tempo Wallet to send `amount` of `token` to `to`. Resolves when the transfer lands. */
