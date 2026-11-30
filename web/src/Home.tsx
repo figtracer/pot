@@ -1,7 +1,7 @@
 // The first screen: your pots, and two ways to start a new one. Open a pot
 // with friends, or try one alone.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Glaze } from '../../shared/money'
 import { api, known, remember } from './api'
 import { asMember, createLocal, createPasskey, findPasskey, passkeysWork, self } from './keys'
@@ -80,14 +80,17 @@ export function Home({ go, say }: Shell) {
     })
 
   // A pot with two friends whose keys live in this browser, so one person can
-  // see the whole flow.
+  // see the whole flow. No button opens it: the address `/?demo` does, for the
+  // films and for a look alone. `pot` and `me` in the address name the pot and
+  // the person. Its keys are browser keys, so it asks for nothing.
   const demo = () =>
     run('Building a demo pot…', async () => {
-      // The demo must never dead-end, so a closed passkey prompt falls back to a browser key.
-      const key = await myKey('You').catch(() => createLocal(name.trim() || 'You', true))
+      const asked = new URLSearchParams(location.search)
+      const title = asked.get('pot')?.slice(0, 32) || 'Demo pot'
+      const key = self() ?? createLocal(asked.get('me')?.slice(0, 24) || 'You', true)
       const friends = [createLocal('Bea', false), createLocal('Caio', false)]
       const created = await api<{ id: string; creatorToken: string }>('/pots', {
-        name: 'Demo pot',
+        name: title,
         demo: true,
         color,
         member: asMember(key),
@@ -95,7 +98,7 @@ export function Home({ go, say }: Shell) {
       for (const friend of friends) await api(`/pots/${created.id}/members`, asMember(friend))
       await api(`/pots/${created.id}/seal`, { threshold: 2, creatorToken: created.creatorToken })
       await api(`/pots/${created.id}/fund`, {}).catch(() => {})
-      remember({ id: created.id, name: 'Demo pot', color, creatorToken: created.creatorToken })
+      remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
       go(`/p/${created.id}`)
     })
 
@@ -106,9 +109,23 @@ export function Home({ go, say }: Shell) {
       if (pots[0]) go(`/p/${pots[0].id}`)
     })
 
+  const wantsDemo = new URLSearchParams(location.search).has('demo')
+  const started = useRef(false)
+  useEffect(() => {
+    if (!wantsDemo || started.current) return
+    started.current = true
+    void demo()
+  }, [wantsDemo])
+
   return (
     <Page color={color}>
       <Switcher go={go} />
+
+      {passkeysWork() ? (
+        <button className="quiet signin" disabled={Boolean(busy)} onClick={signIn}>
+          I already have a passkey
+        </button>
+      ) : null}
 
       <div className="intro">
         <h1 className="title">A group chat with a bank account</h1>
@@ -118,14 +135,9 @@ export function Home({ go, say }: Shell) {
         </p>
       </div>
 
-      <div className="pair">
-        <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
-          Open a pot
-        </Button>
-        <Button disabled={Boolean(busy)} onClick={demo}>
-          {busy ?? 'Try it alone'}
-        </Button>
-      </div>
+      <Button tone="go" disabled={Boolean(busy)} onClick={() => setOpening(true)}>
+        {busy ?? 'Open a pot'}
+      </Button>
 
       <Section title="How it works">
         <ol className="steps">
@@ -179,12 +191,6 @@ export function Home({ go, say }: Shell) {
             ))}
           </ul>
         </Section>
-      ) : null}
-
-      {passkeysWork() ? (
-        <button className="quiet" disabled={Boolean(busy)} onClick={signIn}>
-          I already have a passkey
-        </button>
       ) : null}
 
       {opening ? (

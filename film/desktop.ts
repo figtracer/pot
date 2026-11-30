@@ -10,15 +10,11 @@ const stage: [number, number] = [610, 470]
 const explorer = Boolean(process.env.EXPLORER)
 
 export const steps = [
-  { until: "document.querySelector('.pair .button') && document.querySelector('canvas')" },
-  // Off camera: the demo's own member signs with a browser key, for a headless browser has no passkey.
-  {
-    js: "(async () => { document.querySelector('.button-go').click(); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll('.sheet .quiet')].find((x) => /browser key/.test(x.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.sheet-head .quiet').click(); await new Promise((r) => setTimeout(r, 700)); return 'browser key' })()",
-  },
+  { until: "document.querySelector('.button-go') && document.querySelector('canvas')" },
   { begin: true },
   { wait: 2400, say: 'home' },
-  { click: "document.querySelectorAll('.pair .button')[1]", say: 'try it alone' },
-  { wait: 500 },
+  // The demo pot has no button. Its address builds it, with browser keys.
+  { js: "location.assign('/?demo'); 'demo'" },
   { speed: 7 },
   {
     until: "location.pathname.startsWith('/p/') && document.querySelector('.people')",

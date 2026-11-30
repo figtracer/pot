@@ -18,31 +18,6 @@ function label(text: string) {
   document.documentElement.appendChild(el)
 }
 
-// The demo pot, with names a group would have.
-function rename() {
-  const real = window.fetch
-  window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).endsWith('/api/pots') && typeof init?.body === 'string') {
-      const body = JSON.parse(init.body)
-      body.name = 'Lisbon trip'
-      body.member.name = 'Ana'
-      init = { ...init, body: JSON.stringify(body) }
-    }
-    return real(input, init)
-  }) as typeof fetch
-}
-
-function renameStored() {
-  for (const key of Object.keys(localStorage))
-    localStorage.setItem(
-      key,
-      localStorage
-        .getItem(key)!
-        .replaceAll('"Demo pot"', '"Lisbon trip"')
-        .replaceAll('"name":"You"', '"name":"Ana"'),
-    )
-}
-
 // Ana's phone holds Ana's key and no other. The demo friends' keys wait for
 // their own phones.
 function onlyAna() {
@@ -135,16 +110,15 @@ const ready =
   "document.querySelector('.scene[data-state=ready]') && document.querySelector('.people')"
 
 export const steps = [
-  { until: "document.querySelector('.pair .button') && document.querySelector('canvas')" },
-  // Off camera: a demo pot with browser keys, for a headless browser has no passkey.
-  {
-    js: `(async () => { ${call(rename)}; document.querySelector('.button-go').click(); await new Promise((r) => setTimeout(r, 400)); [...document.querySelectorAll('.sheet .quiet')].find((x) => /browser key/.test(x.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('.sheet-head .quiet').click(); await new Promise((r) => setTimeout(r, 500)); document.querySelectorAll('.pair .button')[1].click(); return 'building' })()`,
-  },
+  { until: "document.querySelector('.button-go') && document.querySelector('canvas')" },
+  // Off camera: a demo pot with browser keys, for a headless browser has no passkey. The
+  // address names the pot and the person as a group would.
+  { js: "location.assign('/?demo&pot=Lisbon%20trip&me=Ana'); 'building'" },
   {
     until: "location.pathname.startsWith('/p/') && document.querySelector('.people')",
     timeout: 90000,
   },
-  { js: `${call(renameStored)}; ${call(onlyAna)}; location.reload(); 'renamed'` },
+  { js: `${call(onlyAna)}; location.reload(); 'only ana'` },
   { wait: 1500 },
   { until: ready, timeout: 60000 },
   {

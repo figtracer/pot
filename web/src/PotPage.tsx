@@ -768,7 +768,11 @@ function Open({ pot, busy, run, say, go }: Props) {
                 Send any supported dollar to the pot's address. It shows up here by itself.
               </p>
               <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
-                <span>{pot.address}</span>
+                <span>
+                  {pot.address!.slice(0, 21)}
+                  <wbr />
+                  {pot.address!.slice(21)}
+                </span>
                 <b>copy</b>
               </button>
               <ul className="held held-sheet">
@@ -819,7 +823,11 @@ function Open({ pot, busy, run, say, go }: Props) {
               </p>
               <p className="fine">Or send {paying.symbol} on Tempo to the pot's address:</p>
               <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
-                <span>{pot.address}</span>
+                <span>
+                  {pot.address!.slice(0, 21)}
+                  <wbr />
+                  {pot.address!.slice(21)}
+                </span>
                 <b>copy</b>
               </button>
             </>

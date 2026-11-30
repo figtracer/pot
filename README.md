@@ -53,7 +53,7 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - Each device rebuilds the transaction from what the screen shows and signs only
   if the server's request matches it.
 - A solo demo puts two friends' keys in your browser, so one person can see the
-  whole flow.
+  whole flow. It has no button: open `/?demo`.
 
 ## Quick start
 
@@ -64,9 +64,9 @@ bun install
 bun run dev
 ```
 
-Open <http://localhost:5173> and press **Try it alone**. The pot gets $800 of test
-dollars. The panel lists what to do next: press **Pay**, pick an
-amount, a currency and a friend, then press **Approve**, or knock on the pot.
+Open <http://localhost:5173/?demo>. It builds a demo pot with two friends whose
+keys are in your browser, and gives it $800 of test dollars. Press **Pay**, pick
+an amount, a currency and a friend, then press **Approve**, or knock on the pot.
 
 To host it, pick one:
 
