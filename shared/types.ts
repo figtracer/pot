@@ -22,31 +22,8 @@ export type PayDetail = {
   amount: string
   memo: string
   token?: Address
-  // Set when the payment is a bounty's payout.
-  bounty?: string
   // Who asked for it in the pot's chat, when the bot made the request.
   asker?: string
-}
-
-/** Someone's answer to a bounty: who they are, where to pay them, and their work. */
-export type Claim = { id: string; name: string; address: Address; link: string; createdAt: number }
-
-/** Work the pot will pay for. Anyone can claim it; the members approve the payout. */
-export type Bounty = {
-  id: string
-  title: string
-  // The issue or task, or empty.
-  link: string
-  amount: string
-  token: Address
-  // `paying` while the members approve the payout to one claim.
-  status: 'open' | 'paying' | 'paid' | 'closed'
-  by: Address
-  createdAt: number
-  claims: Claim[]
-  // The claim being paid, or that was paid.
-  claimId: string | null
-  txHash: string | null
 }
 
 export type ConfigDetail = { owners: Owner[]; threshold: number; summary: string }
@@ -93,7 +70,6 @@ export type Pot = {
   color: string
   // The title of the Telegram chat this pot lives in, or null.
   chat: string | null
-  bounties: Bounty[]
   members: Member[]
   proposals: Proposal[]
 }

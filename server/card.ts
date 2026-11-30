@@ -56,12 +56,9 @@ export function cardOf(pot: Pot, requestId?: string | null): Card {
       text: `${active} ${active === 1 ? 'friend is' : 'friends are'} in. Join with Face ID: a pot is shared money that moves only when enough of you approve.`,
     }
   const balance = pot.balance == null ? '' : `$${money(Number(BigInt(pot.balance)) / 1e6)} · `
-  const open = pot.bounties.filter((b) => b.status === 'open').length
   return {
     title: pot.name,
-    text:
-      `${balance}${pot.threshold} of ${active} approve each payment.` +
-      (open ? ` ${open} open ${open === 1 ? 'bounty' : 'bounties'} to claim.` : ''),
+    text: `${balance}${pot.threshold} of ${active} approve each payment.`,
   }
 }
 

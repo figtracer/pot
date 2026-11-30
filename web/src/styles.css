@@ -211,11 +211,6 @@ ol {
   align-self: flex-start;
 }
 
-/* A second way out of a sheet, under its main button. */
-.sheet > .quiet {
-  align-self: center;
-}
-
 .quiet:hover:not(:disabled) {
   color: var(--ink);
   border-color: var(--ink);
@@ -585,38 +580,11 @@ ol {
   color: var(--ink);
 }
 
-.request-wait {
-  font-size: 13.5px;
-  color: var(--soft);
-}
-
 @keyframes rise {
   from {
     opacity: 0;
     transform: translateY(8px);
   }
-}
-
-.out {
-  margin-left: 8px;
-  color: var(--mute);
-  text-decoration: none;
-}
-
-.out:hover {
-  color: var(--ink);
-}
-
-.claims {
-  margin: -4px 0;
-}
-
-.claims .item {
-  padding: 9px 0;
-}
-
-.claims .item:last-child {
-  border-bottom: 0;
 }
 
 /* Members: a square for each, filled when they have approved. */

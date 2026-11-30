@@ -33,9 +33,6 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - A landed request opens as the transaction Tempo recorded: who signed, the
   fee, the block and a link to the explorer.
 - A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
-- Any pot can post a bounty, from the Pay sheet. Anyone with the link claims it
-  with a link to their work, and the members approve the payout. There is one
-  kind of pot.
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
   there can ask the bot in plain words to pay someone. The bot holds no key: it
   can only ask, and the members still approve on their own devices.
@@ -76,9 +73,8 @@ bun run deploy                   # Cloudflare Workers, store in a Durable Object
 ```
 
 `bun test` drives the server through a pot's whole life on testnet: payments in
-two currencies, a new member, a removed one, a bounty from post to payout, and a
-chat that sets up a pot and pays through the bot (with a recorded Telegram and a
-scripted model).
+two currencies, a new member, a removed one, and a chat that sets up a pot and
+pays through the bot (with a recorded Telegram and a scripted model).
 
 ## The Telegram bot
 

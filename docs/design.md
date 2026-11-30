@@ -93,6 +93,9 @@ for real money.
    so an agent or a service spends within what the group approved.
 7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
    scheduled for December 8, 2026.
+8. **Bounties.** A pot posts work with a price, anyone with the link claims it,
+   and the members approve the payout. An earlier version had this; it was
+   removed to keep one simple kind of pot, and it is in the git history.
 
 ## Money and colour
 
@@ -105,19 +108,6 @@ pays its fee in the same one, so a pot needs no second currency to send.
 
 A pot's colour is one of six glazes. It is stored with the pot on the server,
 not on the chain, and any member can change it.
-
-## Bounties
-
-There is one kind of pot, and any pot can post a bounty. A pot with open
-bounties shows them to anyone with the link. A member posts a bounty from the
-Pay sheet: a task, an amount and a currency. This moves no money. Anyone can
-claim it with a name, a link to their work and an address to pay. A member then
-asks the group to pay one claim, which is an ordinary payment proposal that
-carries the bounty's id, so the same approvals and the same checks apply. The
-bounty is paid when that proposal lands and opens again if it is cancelled.
-
-Not built: holding back the money of open bounties, yield on idle money
-(Tempo's Earn vaults may serve), and collateral from the person who claims.
 
 ## The bot
 
