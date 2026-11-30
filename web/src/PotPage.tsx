@@ -122,6 +122,40 @@ function copy(text: string, say: Shell['say'], what: string) {
 }
 
 /**
+ * The pot's address, in two lines of the same length. A press copies it, and a
+ * small "copied" rises from the box and fades.
+ */
+function AddressBox({ address, say }: { address: string; say: Shell['say'] }) {
+  // Counts the copies, so each press starts the animation again.
+  const [copied, setCopied] = useState(0)
+  return (
+    <button
+      className="address"
+      title="Copy the address"
+      aria-label={`Copy the address ${address}`}
+      onClick={() =>
+        navigator.clipboard.writeText(address).then(
+          () => setCopied((n) => n + 1),
+          // No clipboard here: show the address, so it can be copied by hand.
+          () => say(address),
+        )
+      }
+    >
+      <span>
+        {address.slice(0, 21)}
+        <wbr />
+        {address.slice(21)}
+      </span>
+      {copied ? (
+        <i key={copied} className="address-copied" role="status">
+          copied
+        </i>
+      ) : null}
+    </button>
+  )
+}
+
+/**
  * Hands a link to the phone's share sheet, so it can go to any chat. Where
  * there is no share sheet, as on most desktops, the link is copied.
  */
@@ -767,14 +801,7 @@ function Open({ pot, busy, run, say, go }: Props) {
               <p className="fine">
                 Send any supported dollar to the pot's address. It shows up here by itself.
               </p>
-              <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
-                <span>
-                  {pot.address!.slice(0, 21)}
-                  <wbr />
-                  {pot.address!.slice(21)}
-                </span>
-                <b>copy</b>
-              </button>
+              <AddressBox address={pot.address!} say={say} />
               <ul className="held held-sheet">
                 {currencies.map((c) => (
                   <li key={c.token}>
@@ -822,14 +849,7 @@ function Open({ pot, busy, run, say, go }: Props) {
                 there. Anyone can add money, not only members.
               </p>
               <p className="fine">Or send {paying.symbol} on Tempo to the pot's address:</p>
-              <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
-                <span>
-                  {pot.address!.slice(0, 21)}
-                  <wbr />
-                  {pot.address!.slice(21)}
-                </span>
-                <b>copy</b>
-              </button>
+              <AddressBox address={pot.address!} say={say} />
             </>
           )}
         </Sheet>

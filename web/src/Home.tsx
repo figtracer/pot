@@ -164,29 +164,26 @@ export function Home({ go, say }: Shell) {
         </ol>
       </Section>
 
-      {pots.length ? (
-        <Section title="Your pots" count={pots.length}>
+      {/* The tabs at the top list this browser's pots. This list shows only for a chat's
+          setup link, where one of them can move into the chat. */}
+      {chatTitle && me && pots.length ? (
+        <Section title={`Or use a pot you have in ${chatTitle}`}>
           <ul className="list">
             {pots.map((p) => (
               <li key={p.id}>
-                <button className="item" onClick={() => go(`/p/${p.id}`)}>
+                <button
+                  className="item"
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    run('Connecting…', async () => {
+                      await api(`/pots/${p.id}/chat`, { chat, by: me.address })
+                      go(`/p/${p.id}`)
+                    })
+                  }
+                >
                   <span className="item-main">{p.name}</span>
-                  <span className="item-side">open ›</span>
+                  <span className="item-side">use ›</span>
                 </button>
-                {chatTitle && me ? (
-                  <button
-                    className="quiet"
-                    disabled={Boolean(busy)}
-                    onClick={() =>
-                      run('Connecting…', async () => {
-                        await api(`/pots/${p.id}/chat`, { chat, by: me.address })
-                        go(`/p/${p.id}`)
-                      })
-                    }
-                  >
-                    use this pot in {chatTitle}
-                  </button>
-                ) : null}
               </li>
             ))}
           </ul>
