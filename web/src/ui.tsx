@@ -37,14 +37,23 @@ export function Page({
           pot
         </button>
         <button
-          className="quiet"
+          className="sound"
           aria-pressed={!muted}
+          aria-label={muted ? 'Sound is off' : 'Sound is on'}
+          title={muted ? 'Turn the sound on' : 'Turn the sound off'}
           onClick={() => {
             setMuted(!muted)
             setMutedState(!muted)
           }}
         >
-          sound {muted ? 'off' : 'on'}
+          <svg viewBox="0 0 24 24" aria-hidden>
+            <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" />
+            {muted ? (
+              <path d="M16 9.5l5 5m0-5l-5 5" />
+            ) : (
+              <path d="M15.5 9.2a4 4 0 0 1 0 5.6M18 6.8a7.5 7.5 0 0 1 0 10.4" />
+            )}
+          </svg>
         </button>
       </header>
       {stage}

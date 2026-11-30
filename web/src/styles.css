@@ -182,6 +182,31 @@ ol {
   border-bottom: 1px solid var(--line);
 }
 
+/* The sound switch: a speaker, with waves when the sound is on. */
+
+.sound {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  color: var(--mute);
+}
+
+.sound svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound:hover {
+  color: var(--ink);
+}
+
 .panel > .quiet {
   align-self: flex-start;
 }
