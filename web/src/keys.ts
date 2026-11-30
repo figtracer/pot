@@ -38,6 +38,13 @@ function save(key: Key) {
 
 export const self = () => keys().find((k) => k.self)
 
+/** Takes the keys of a pot's demo friends out of this browser. The person's own key stays. */
+export function dropFriends(pot: Pot) {
+  const members = new Set(pot.members.map((m) => m.address.toLowerCase()))
+  const kept = keys().filter((k) => k.self || !members.has(k.address.toLowerCase()))
+  localStorage.setItem(store, JSON.stringify(kept))
+}
+
 export const passkeysWork = () =>
   typeof window.PublicKeyCredential === 'function' && window.isSecureContext
 

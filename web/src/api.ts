@@ -11,7 +11,8 @@ export async function api<T = Pot>(path: string, body?: unknown): Promise<T> {
   const json = (await response.json().catch(() => ({ error: 'The server did not answer.' }))) as {
     error?: string
   }
-  if (!response.ok) throw new Error(json.error ?? 'The request failed.')
+  if (!response.ok)
+    throw Object.assign(new Error(json.error ?? 'The request failed.'), { status: response.status })
   return json as T
 }
 
@@ -32,6 +33,11 @@ export function remember(pot: Known) {
   const old = before.find((p) => p.id === pot.id)
   const next = [{ ...old, ...pot }, ...before.filter((p) => p.id !== pot.id)]
   localStorage.setItem(store, JSON.stringify(next.slice(0, 30)))
+}
+
+/** Takes a pot off this browser's list. */
+export function forget(id: string) {
+  localStorage.setItem(store, JSON.stringify(known().filter((p) => p.id !== id)))
 }
 
 /** Base units as a number of dollars. */

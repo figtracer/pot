@@ -5,11 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
 import { currencies, currencyOf, type Glaze } from '../../shared/money'
 import type { Bounty, ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
-import { api, dollars, known, remember, short, usd } from './api'
+import { api, dollars, forget, known, remember, short, usd } from './api'
 import {
   asMember,
   createLocal,
   createPasskey,
+  dropFriends,
   held,
   type Key as HeldKey,
   passkeysWork,
@@ -52,7 +53,15 @@ export function PotPage({ id, go, say }: Shell & { id: string }) {
           setPot(next)
           remember({ id: next.id, name: next.name, color: next.color })
         })
-        .catch(() => setPot((current) => (current ? current : (setMissing(true), null)))),
+        .catch((error: { status?: number }) => {
+          // A pot that its creator deleted leaves the page and this browser's list.
+          if (error.status === 404) {
+            forget(id)
+            setMissing(true)
+            return setPot(null)
+          }
+          setPot((current) => (current ? current : (setMissing(true), null)))
+        }),
     [id],
   )
 
@@ -215,6 +224,7 @@ function Lobby({ pot, busy, run, say, go }: Props) {
   const [weights, setWeights] = useState<Record<string, number>>({})
   const [chosen, setChosen] = useState<number | null>(null)
   const [joining, setJoining] = useState(false)
+  const [leaving, setLeaving] = useState(false)
 
   const total = pot.members.reduce((sum, m) => sum + (weights[m.address] ?? 1), 0)
   // More than half is the usual rule for a group, until the creator picks another.
@@ -333,7 +343,13 @@ function Lobby({ pot, busy, run, say, go }: Props) {
         The pot gets its address when it starts. Friends can still join later, if the members
         approve.
       </p>
+      <button className="quiet" onClick={() => setLeaving(true)}>
+        {creatorToken ? 'delete pot' : 'remove from my list'}
+      </button>
 
+      {leaving ? (
+        <DeleteSheet pot={pot} go={go} say={say} onClose={() => setLeaving(false)} />
+      ) : null}
       {joining ? (
         <JoinSheet
           title={`Join ${pot.name}`}
@@ -347,6 +363,63 @@ function Lobby({ pot, busy, run, say, go }: Props) {
   )
 }
 
+/**
+ * Asks before a pot goes. The browser that opened the pot deletes it for
+ * every member. Another browser only takes it off its own list.
+ */
+function DeleteSheet({
+  pot,
+  go,
+  say,
+  onClose,
+}: Pick<Props, 'pot' | 'go' | 'say'> & { onClose: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const creatorToken = known().find((p) => p.id === pot.id)?.creatorToken
+  const funded = pot.balance != null && BigInt(pot.balance) > 0n
+
+  const remove = async () => {
+    setBusy(true)
+    try {
+      if (creatorToken) {
+        await api(`/pots/${pot.id}/delete`, { creatorToken })
+        dropFriends(pot)
+      }
+      forget(pot.id)
+      go('/')
+      say(creatorToken ? 'The pot is deleted.' : 'The pot is off your list.')
+    } catch (error) {
+      say(error)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Sheet title={creatorToken ? 'Delete this pot?' : 'Remove this pot?'} onClose={onClose}>
+      {creatorToken ? (
+        <p className="fine">
+          “{pot.name}” goes away for every member, and this cannot be undone.
+          {pot.address
+            ? funded
+              ? ` Its account stays on Tempo with the $${usd(pot.balance)} in it, and the app can no longer move that money.`
+              : ' Its account stays on Tempo.'
+            : ''}
+        </p>
+      ) : (
+        <p className="fine">
+          “{pot.name}” leaves the list on this device. It stays for the other members, and its link
+          still opens it.
+        </p>
+      )}
+      <Button tone="go" disabled={busy} onClick={remove}>
+        {busy ? 'Deleting…' : creatorToken ? 'Delete the pot' : 'Remove it'}
+      </Button>
+      <Button disabled={busy} onClick={onClose}>
+        Keep it
+      </Button>
+    </Sheet>
+  )
+}
+
 function Open({ pot, busy, run, say, go }: Props) {
   const mine = held(pot)
   const me = mine.find((k) => k.self)
@@ -354,9 +427,10 @@ function Open({ pot, busy, run, say, go }: Props) {
   const pending = pot.members.filter((m) => m.status === 'pending')
   const voters = mine.filter((k) => k.status === 'active')
   const proposer = voters.find((k) => k.self) ?? voters[0]
+  const creatorToken = known().find((p) => p.id === pot.id)?.creatorToken
 
   const [sheet, setSheet] = useState<
-    'pay' | 'add' | 'members' | 'join' | 'bounty' | 'claim' | null
+    'pay' | 'add' | 'members' | 'join' | 'bounty' | 'claim' | 'delete' | null
   >(null)
   const [amount, setAmount] = useState('')
   const [to, setTo] = useState('')
@@ -1097,7 +1171,14 @@ function Open({ pot, busy, run, say, go }: Props) {
             Copy invite link
           </Button>
           <Telegram chat={pot.chat} />
+          <button className="quiet" onClick={() => setSheet('delete')}>
+            {creatorToken ? 'delete pot' : 'remove from my list'}
+          </button>
         </Sheet>
+      ) : null}
+
+      {sheet === 'delete' ? (
+        <DeleteSheet pot={pot} go={go} say={say} onClose={() => setSheet(null)} />
       ) : null}
     </Page>
   )

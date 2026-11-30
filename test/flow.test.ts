@@ -181,6 +181,13 @@ test('a pot pays, gains a member and loses one', async () => {
     amount: '1',
   })
   await expect(approve(pot, ana)).rejects.toThrow('Only members can approve.')
+
+  // Only the creator deletes the pot, and then it is gone for every member.
+  await expect(call(`/pots/${id}/delete`, { creatorToken: 'wrong' })).rejects.toThrow(
+    'Only the person who opened the pot can delete it.',
+  )
+  await call(`/pots/${id}/delete`, { creatorToken })
+  await expect(call(`/pots/${id}`)).rejects.toThrow('No such pot.')
 }, 120_000)
 
 test('a bounty pot pays the claim its members approve', async () => {

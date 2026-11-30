@@ -41,6 +41,8 @@ approve it. No seed phrase, no hardware wallet and no contract.
   request shows a preview with what it is about, and Share and WhatsApp buttons
   send it to a group. No bot is needed there.
 - You can have many pots. Each has its own colour, which every member sees.
+  The person who opened a pot can delete it for everyone, and anyone can take
+  a pot off their own list.
 - The pot is a real one, drawn with three.js on WebGPU. Each approval cracks
   it, the last one breaks it and the paid coins fly off, and it is mended,
   which leaves one more fine line. Each currency has its own coin.

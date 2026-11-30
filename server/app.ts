@@ -596,6 +596,27 @@ export function createApi(
     return c.json(await view(row.id))
   })
 
+  // Deletes a pot for every member. Only its creator can. The account stays
+  // on Tempo with its money: the app only forgets how to reach it.
+  api.post('/pots/:id/delete', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = await c.req.json()
+    if (body.creatorToken !== row.creator_token)
+      throw new Refusal('Only the person who opened the pot can delete it.', 403)
+    await bot?.say(row.id, `“${row.name}” was deleted.`)
+    const mine = '(SELECT id FROM proposals WHERE pot_id = ?)'
+    db.run(`DELETE FROM approvals WHERE proposal_id IN ${mine}`, row.id)
+    db.run(`DELETE FROM chat_posts WHERE proposal_id IN ${mine}`, row.id)
+    db.run(
+      'DELETE FROM claims WHERE bounty_id IN (SELECT id FROM bounties WHERE pot_id = ?)',
+      row.id,
+    )
+    for (const table of ['proposals', 'bounties', 'members', 'chats'])
+      db.run(`DELETE FROM ${table} WHERE pot_id = ?`, row.id)
+    db.run('DELETE FROM pots WHERE id = ?', row.id)
+    return c.json({ ok: true })
+  })
+
   // Closes the lobby. The address is derived from the members, and nothing is sent.
   api.post('/pots/:id/seal', async (c) => {
     const row = potRow(c.req.param('id'))
