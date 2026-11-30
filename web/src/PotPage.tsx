@@ -1040,13 +1040,30 @@ function Open({ pot, busy, run, say, go }: Props) {
                     </em>
                   </span>
                   {!proposer ? null : m.status === 'pending' ? (
-                    <button
-                      className="chip chip-go"
-                      disabled={Boolean(busy)}
-                      onClick={() => propose({ kind: 'add', member: m.address })}
-                    >
-                      let in
-                    </button>
+                    <>
+                      <button
+                        className="chip chip-go"
+                        disabled={Boolean(busy)}
+                        onClick={() => propose({ kind: 'add', member: m.address })}
+                      >
+                        let in
+                      </button>
+                      {/* One member is enough to say no: nothing changes on Tempo. */}
+                      <button
+                        className="chip"
+                        disabled={Boolean(busy)}
+                        onClick={() =>
+                          run('Turning down…', () =>
+                            api(`/pots/${pot.id}/members/reject`, {
+                              member: m.address,
+                              by: proposer.address,
+                            }),
+                          )
+                        }
+                      >
+                        turn down
+                      </button>
+                    </>
                   ) : active.length > 1 ? (
                     <button
                       className="chip"
