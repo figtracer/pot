@@ -151,9 +151,9 @@ export function Home({ go, say }: Shell) {
     <Page color={color}>
       <Switcher go={go} />
 
-      {/* For someone who has pots on another device. This browser needs it only while it
-          holds no key or no pot. */}
-      {passkeysWork() && (!me || !pots.length) ? (
+      {/* Finds the pots of a passkey, such as those joined on another device. It is always
+          there, so nobody has to wonder where it went. */}
+      {passkeysWork() ? (
         <button
           className="quiet signin"
           title="Find your pots with the passkey you joined them with"
