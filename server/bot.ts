@@ -112,7 +112,7 @@ export type Parsed =
 const AMOUNT = String.raw`\$?(\d+(?:[.,]\d{1,6})?)`
 const CURRENCY = `(?:\\s*(${currencies.map((c) => c.symbol).join('|')}))?`
 const FORMS: [RegExp, (m: RegExpMatchArray) => Parsed][] = [
-  // pay Bruno 20 for dinner, pay bruno back $12.50 betaUSD
+  // pay Bruno 20 for dinner, pay bruno back $12.50 alphaUSD
   [
     new RegExp(
       `^(?:pay|send|repay)\\s+(?:back\\s+)?(\\S+)\\s+(?:back\\s+)?${AMOUNT}${CURRENCY}\\s*(?:for\\s+)?(.*)$`,

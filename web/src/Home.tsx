@@ -141,7 +141,7 @@ export function Home({ go, say }: Shell) {
           <li>
             <b>2</b>
             <span>
-              <strong>Put money in.</strong> A pot can hold several currencies at once.
+              <strong>Put money in.</strong> A pot holds OUSD and alphaUSD at once.
             </span>
           </li>
           <li>

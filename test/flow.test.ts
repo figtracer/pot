@@ -15,7 +15,7 @@ process.env.POT_DB = ':memory:'
 const local = remote ? null : (await import('../server/index')).default
 const send = (request: Request) => (remote ? fetch(request) : local!.fetch(request))
 
-const token = '0x20c0000000000000000000000000000000000001'
+const token = '0x20c0000000000000000000006a37DA5C996874BE'
 const client = createClient({ feeToken: token, testnet: true })
 
 async function call<T = Pot>(path: string, body?: unknown): Promise<T> {
@@ -108,14 +108,14 @@ test('a pot pays, gains a member and loses one', async () => {
   expect(receipt).toMatchObject({ hash: pot.proposals[0]!.txHash, ok: true })
   expect(receipt.block).toBeGreaterThan(0)
   expect(receipt.at).toBeGreaterThan(0)
-  expect(receipt.fee!.token).toBe(token)
+  expect(receipt.fee!.token.toLowerCase()).toBe(token.toLowerCase())
   expect(BigInt(receipt.fee!.amount)).toBeGreaterThan(0n)
 
-  // The pot holds four currencies, and a payment can use any of them.
+  // The pot holds two currencies, and a payment can use either of them.
 
-  expect(pot.balances).toHaveLength(4)
+  expect(pot.balances).toHaveLength(2)
 
-  const beta = '0x20c0000000000000000000000000000000000002'
+  const alpha = '0x20c0000000000000000000000000000000000001'
 
   pot = await call(`/pots/${id}/proposals`, {
     kind: 'pay',
@@ -126,7 +126,7 @@ test('a pot pays, gains a member and loses one', async () => {
 
     amount: '3',
 
-    token: beta,
+    token: alpha,
   })
 
   pot = await approve(pot, bruno)
@@ -135,9 +135,9 @@ test('a pot pays, gains a member and loses one', async () => {
 
   expect(pot.proposals[0]!.status).toBe('sent')
 
-  const inBeta = await client.token.getBalance({ account: dana.address, token: beta })
+  const inAlpha = await client.token.getBalance({ account: dana.address, token: alpha })
 
-  expect(inBeta.amount).toBe(3_000_000n)
+  expect(inAlpha.amount).toBe(3_000_000n)
 
   // Any member can repaint the pot, and nobody else can.
 
@@ -189,7 +189,7 @@ test('a bounty pot pays the claim its members approve', async () => {
     ReturnType<typeof person>,
     ReturnType<typeof person>,
   ]
-  const beta = '0x20c0000000000000000000000000000000000002'
+  const alpha = '0x20c0000000000000000000000000000000000001'
 
   const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
     name: 'foundry bounties',
@@ -202,7 +202,7 @@ test('a bounty pot pays the claim its members approve', async () => {
   pot = await call(`/pots/${id}/fund`, {})
 
   // Only a member can post a bounty.
-  const bounty = { title: 'Fix the flaky fork test', link: '', amount: '25', token: beta }
+  const bounty = { title: 'Fix the flaky fork test', link: '', amount: '25', token: alpha }
   await expect(call(`/pots/${id}/bounties`, { ...bounty, by: dev.address })).rejects.toThrow()
   pot = await call(`/pots/${id}/bounties`, { ...bounty, by: ana.address })
   const posted = pot.bounties[0]!
@@ -230,7 +230,7 @@ test('a bounty pot pays the claim its members approve', async () => {
   pot = await approve(pot, bruno)
   expect(pot.bounties[0]!.status).toBe('paid')
   expect(pot.bounties[0]!.txHash).toMatch(/^0x/)
-  const paid = await client.token.getBalance({ account: dev.address, token: beta })
+  const paid = await client.token.getBalance({ account: dev.address, token: alpha })
   expect(paid.amount).toBe(25_000_000n)
 
   // A paid bounty takes no more claims.

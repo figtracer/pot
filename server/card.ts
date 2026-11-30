@@ -12,7 +12,7 @@ export const money = (amount: string | number) =>
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-/** What a proposal does, in plain words: "Pay $20.00 alphaUSD to Bruno". */
+/** What a proposal does, in plain words: "Pay $20.00 OUSD to Bruno". */
 export function describe(pot: Pot, proposal: Proposal) {
   if (proposal.kind !== 'pay') return (proposal.detail as ConfigDetail).summary
   const detail = proposal.detail as PayDetail

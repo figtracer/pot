@@ -96,8 +96,9 @@ for real money.
 
 ## Money and colour
 
-A pot holds every currency in `shared/money.ts`: on testnet, the four dollars
-the faucet gives. The balance is their sum. A payment names one currency and
+A pot holds every currency in `shared/money.ts`: OUSD and alphaUSD. The testnet
+faucet gives both, with other dollars that the app does not list. The balance
+is the sum of the listed ones. A payment names one currency and
 pays its fee in the same one, so a pot needs no second currency to send.
 
 A pot's colour is one of six glazes. It is stored with the pot on the server,

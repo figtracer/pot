@@ -11,38 +11,42 @@ export type Currency = {
   mark: string
 }
 
-/** Tempo testnet's stablecoins. Each is a dollar with six decimals. */
+/**
+ * The dollars a pot holds on Tempo. Each has six decimals. The first one is
+ * the default: a payment uses it when it names no currency, and it pays the
+ * fee of a change to the pot.
+ */
 export const currencies: Currency[] = [
+  {
+    token: '0x20c0000000000000000000006a37DA5C996874BE',
+    symbol: 'OUSD',
+    color: '#e0873a',
+    mark: 'O',
+  },
   {
     token: '0x20c0000000000000000000000000000000000001',
     symbol: 'alphaUSD',
     color: '#2775CA',
     mark: '$',
   },
-  {
-    token: '0x20c0000000000000000000000000000000000000',
-    symbol: 'pathUSD',
-    color: '#2f9e6f',
-    mark: 'P',
-  },
-  {
-    token: '0x20c0000000000000000000000000000000000002',
-    symbol: 'betaUSD',
-    color: '#e0873a',
-    mark: 'β',
-  },
-  {
-    token: '0x20c0000000000000000000000000000000000003',
-    symbol: 'thetaUSD',
-    color: '#8a6fd1',
-    mark: 'θ',
-  },
 ]
 
 export const decimals = 6
 
-export const currencyOf = (token: string | undefined) =>
-  currencies.find((c) => c.token.toLowerCase() === token?.toLowerCase()) ?? currencies[0]!
+/**
+ * The currency of a token. A payment with no token is in the default one. A
+ * token the app no longer lists, as on an old payment, shows by its address.
+ */
+export const currencyOf = (token: string | undefined): Currency =>
+  currencies.find((c) => c.token.toLowerCase() === token?.toLowerCase()) ??
+  (token
+    ? {
+        token: token as Address,
+        symbol: `${token.slice(0, 6)}…${token.slice(-4)}`,
+        color: '#8a8a92',
+        mark: '$',
+      }
+    : currencies[0]!)
 
 /** A pot's glaze: `body` for the pot, `band` for its dipped foot and for the app's accents. */
 export const glazes = {

@@ -31,7 +31,7 @@ approve it. No seed phrase, no hardware wallet and no contract.
   the account's address.
 - A landed request opens as the transaction Tempo recorded: the signers, the
   fee, the block and a link to the explorer.
-- A pot holds several currencies at once, and each payment picks one.
+- A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
 - A pot can be a bounty board. Its members post bounties, anyone with the link
   claims one with a link to their work, and the members approve the payout.
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
@@ -83,7 +83,7 @@ pot. After that:
 
 ```text
 Ana:  @potbot pay Bruno back 20 for dinner
-Pot:  Pay $20.00 alphaUSD to Bruno
+Pot:  Pay $20.00 OUSD to Bruno
       dinner · asked by Ana
       □□ 0 of 2 approved            [ Approve ]
 ```

@@ -389,7 +389,8 @@ function Open({ pot, busy, run, say, go }: Props) {
     setShown(done.id)
     const detail = done.detail as PayDetail
     const paid = done.kind === 'pay' ? Number(detail.amount) : 0
-    const kind = currencies.indexOf(currencyOf(detail.token))
+    // An old payment in a currency the app no longer lists spends the default coins.
+    const kind = Math.max(0, currencies.indexOf(currencyOf(detail.token)))
     withDirector((director) => director.land(paid, kind))
   }, [pot.proposals, open])
   useEffect(() => {
