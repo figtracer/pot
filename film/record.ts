@@ -4,7 +4,9 @@
 //   bun film/record.ts <url> <framesdir> <scenario.ts>
 //
 // MOBILE=1 records a phone. BROWSER names the browser's binary; it must be a
-// Chromium with WebGPU. encode.swift makes the film from the frames.
+// Chromium with WebGPU. PASSKEYS=1 gives the browser a virtual authenticator,
+// so the app makes and uses real passkeys. encode.swift makes the film from
+// the frames.
 
 import { mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -145,6 +147,20 @@ await send('Emulation.setDeviceMetricsOverride', {
   mobile,
 })
 if (mobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true })
+if (process.env.PASSKEYS) {
+  // An authenticator inside the browser: it answers every passkey prompt by itself.
+  await send('WebAuthn.enable')
+  await send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  })
+}
 await send('Page.addScriptToEvaluateOnNewDocument', { source: pointer })
 await send('Page.navigate', { url })
 

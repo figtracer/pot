@@ -125,6 +125,10 @@ MOBILE=1 bun film/record.ts https://your.host out/chat film/chat.ts
 out/encode out/chat out/pot-chat.mp4 60 5
 ```
 
+`PASSKEYS=1` gives the headless browser a virtual authenticator, so the app makes and
+uses real passkeys there. `film/passkey.ts` is not a film: it is a check that a passkey
+approval passes the server and lands on Tempo.
+
 The films have no sound. The chat screen in `chat.ts` is drawn for the film: it
 shows the link's real preview, but it is not a capture of a chat app.
 
@@ -173,6 +177,7 @@ the server. Before that, the saved configuration is the only record. See
 | The same flow on the deployed site | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |
 | The 3D pot: crack, break, pay out and repair, desktop and phone size, headless at 60 fps | Yes |
+| Passkeys from a virtual authenticator in a headless browser: make one, approve, pay | Yes |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
 | The 3D pot on a real phone, and how the sounds sound | No |
 | Two people on two devices at the same time | No |
