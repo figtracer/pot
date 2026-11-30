@@ -554,6 +554,9 @@ export function createApi(
   // Adds test dollars from the tap, which the testnet faucet fills.
   api.post('/pots/:id/fund', async (c) => {
     const row = potRow(c.req.param('id'))
+    // Test money is for the solo demo. A real pot takes money that people send to its address.
+    if (!row.demo)
+      throw new Refusal("Only a demo pot takes test money. Send money to the pot's address.", 403)
     if (!row.address) throw new Refusal('Close the lobby first.', 409)
     limit(`fund:${row.id}`, 8, 60_000)
     await chain.fund(row.address, tap())

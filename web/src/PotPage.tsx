@@ -21,6 +21,7 @@ import type { Shell } from './main'
 import { Approvals, Caption, People, Receipt, weightOf as signedWeight } from './multisig'
 import { setKnock, withDirector } from './Scene'
 import { Button, Face, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
+import { prepare, send } from './wallet'
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -510,6 +511,31 @@ function Open({ pot, busy, run, say, go }: Props) {
       return next
     })
 
+  // A real pot takes money from anyone's wallet. Tempo Wallet opens with the amount, the
+  // currency and the pot's address, and the person approves the transfer there.
+  const sendable = /^\d{1,9}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0
+  const sendIn = () =>
+    run('Waiting for Tempo Wallet…', async () => {
+      await send({
+        amount,
+        to: pot.address!,
+        token: paying.token,
+        note: `Into “${pot.name}”`,
+      }).catch((error: Error) => {
+        // The person closed Tempo's window: say what that means for the money.
+        throw /closed|cancel|reject/i.test(error?.message ?? '')
+          ? new Error('Nothing was sent.')
+          : error
+      })
+      setSheet(null)
+      setAmount('')
+      say('Sent. The pot shows it in a moment.')
+      return api(`/pots/${pot.id}`)
+    })
+  useEffect(() => {
+    if (sheet === 'add' && !pot.demo) void prepare().catch(() => {})
+  }, [sheet, pot.demo])
+
   const ask = (key: HeldKey) => {
     setSheet(null)
     run('Asking to join…', () => api(`/pots/${pot.id}/members`, asMember(key)))
@@ -736,25 +762,68 @@ function Open({ pot, busy, run, say, go }: Props) {
 
       {sheet === 'add' ? (
         <Sheet title="Add money" onClose={() => setSheet(null)}>
-          <p className="fine">
-            Send any supported dollar to the pot's address. It shows up here by itself.
-          </p>
-          <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
-            <span>{pot.address}</span>
-            <b>copy</b>
-          </button>
-          <ul className="held held-sheet">
-            {currencies.map((c) => (
-              <li key={c.token}>
-                <i style={{ background: c.color }} />
-                {c.symbol}
-              </li>
-            ))}
-          </ul>
-          <Button tone="go" disabled={Boolean(busy)} onClick={fund}>
-            {busy ?? 'Get test money'}
-          </Button>
-          <p className="fine">This is a testnet. Test money is free and worth nothing.</p>
+          {pot.demo ? (
+            <>
+              <p className="fine">
+                Send any supported dollar to the pot's address. It shows up here by itself.
+              </p>
+              <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
+                <span>{pot.address}</span>
+                <b>copy</b>
+              </button>
+              <ul className="held held-sheet">
+                {currencies.map((c) => (
+                  <li key={c.token}>
+                    <i style={{ background: c.color }} />
+                    {c.symbol}
+                  </li>
+                ))}
+              </ul>
+              <Button tone="go" disabled={Boolean(busy)} onClick={fund}>
+                {busy ?? 'Get test money'}
+              </Button>
+              <p className="fine">This is a demo pot. Test money is free and worth nothing.</p>
+            </>
+          ) : (
+            <>
+              <label className="amount">
+                <span>$</span>
+                <input
+                  autoFocus
+                  inputMode="decimal"
+                  value={amount}
+                  placeholder="0"
+                  onChange={(e) =>
+                    setAmount(e.target.value.replace(',', '.').replace(/[^\d.]/g, ''))
+                  }
+                />
+              </label>
+              <div className="picks">
+                {currencies.map((c) => (
+                  <button
+                    key={c.token}
+                    data-on={same(c.token, paying.token)}
+                    onClick={() => setToken(c.token)}
+                  >
+                    <i style={{ background: c.color }} />
+                    {c.symbol}
+                  </button>
+                ))}
+              </div>
+              <Button tone="go" disabled={!sendable || Boolean(busy)} onClick={sendIn}>
+                {busy ?? `Send ${paying.symbol} from Tempo Wallet`}
+              </Button>
+              <p className="fine">
+                Tempo Wallet opens with the amount and this pot's address. You approve the transfer
+                there. Anyone can add money, not only members.
+              </p>
+              <p className="fine">Or send {paying.symbol} on Tempo to the pot's address:</p>
+              <button className="address" onClick={() => copy(pot.address!, say, 'Address')}>
+                <span>{pot.address}</span>
+                <b>copy</b>
+              </button>
+            </>
+          )}
         </Sheet>
       ) : null}
 

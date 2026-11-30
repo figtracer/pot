@@ -67,8 +67,13 @@ test('a pot pays, gains a member and loses one', async () => {
     ReturnType<typeof person>,
   ]
 
+  // Only a demo pot takes test money.
+  const real = await call<{ id: string }>('/pots', { name: 'Real pot', member: ana.member })
+  await expect(call(`/pots/${real.id}/fund`, {})).rejects.toThrow('Only a demo pot')
+
   const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
     name: 'Lisbon trip',
+    demo: true,
     member: ana.member,
   })
   await call(`/pots/${id}/members`, bruno.member)

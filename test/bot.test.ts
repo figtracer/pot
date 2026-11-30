@@ -144,6 +144,8 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
     name: 'Lisbon trip',
     chat: invite,
+    // The test pays from the pot, and only a demo pot takes test money.
+    demo: true,
     member: ana.member,
   })
   expect(last().html).toContain('Lisbon trip')

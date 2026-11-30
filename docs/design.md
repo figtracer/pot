@@ -102,7 +102,10 @@ for real money.
 A pot holds every currency in `shared/money.ts`: OUSD and alphaUSD. The balance
 is their sum. The testnet faucet pays a million of each dollar, which no group
 holds. So the faucet fills the tap, an account whose key the server makes at
-first use, and the tap pays a pot $400 of each currency at one time. The tap
+first use, and the tap pays a demo pot $400 of each currency at one time. A pot that is
+not a demo gets no test money: people send to its address, or press Add money,
+which opens Tempo Wallet through the Accounts SDK with the amount, the currency
+and the address. The tap
 has no say over a pot. A payment names one currency and
 pays its fee in the same one, so a pot needs no second currency to send.
 

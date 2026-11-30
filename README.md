@@ -33,6 +33,9 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - A landed request opens as the transaction Tempo recorded: who signed, the
   fee, the block and a link to the explorer.
 - A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
+- Anyone can add money. **Add money** opens Tempo Wallet with the amount, the
+  currency and the pot's address, or you send to the address yourself. Only the
+  solo demo pot gets free test money.
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
   there can ask the bot in plain words to pay someone. The bot holds no key: it
   can only ask, and the members still approve on their own devices.
@@ -156,7 +159,7 @@ a payment. A new person asks to join from the invite link.
 | Refuse or delay a proposal | Yes |
 | See each pot's members, balances and payments | Yes |
 | Lose the configuration of a pot that never transacted | Yes |
-| Hold test money, in a key of its own, and give it to pots | Yes |
+| Hold test money, in a key of its own, and give it to demo pots | Yes |
 
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See
