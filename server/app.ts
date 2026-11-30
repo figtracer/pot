@@ -19,6 +19,7 @@ import type {
   PayDetail,
   Pot,
   Proposal,
+  Receipt,
 } from '../shared/types'
 import { type BotOptions, createBot } from './bot'
 import { cardOf } from './card'
@@ -394,6 +395,7 @@ export function createApi(
   }
 
   const sending = new Set<string>()
+  const receipts = new Map<string, Receipt>()
 
   // A submission can fail because Tempo's node did not answer, which says
   // nothing about the request. Such a proposal stays open and is tried again.
@@ -788,6 +790,23 @@ export function createApi(
     await settle(proposal.id)
     await bot?.show(proposal.id)
     return c.json(await view(row.id))
+  })
+
+  // What Tempo recorded for a landed proposal. A mined transaction does not
+  // change, so each one is read from Tempo once.
+  api.get('/proposals/:id/receipt', async (c) => {
+    const proposal = db.get(
+      'SELECT * FROM proposals WHERE id = ?',
+      c.req.param('id'),
+    ) as ProposalRow | null
+    if (!proposal?.tx_hash) throw new Refusal('This proposal has no transaction.', 404)
+    let receipt = receipts.get(proposal.tx_hash)
+    if (!receipt) {
+      receipt = (await chain.receipt(proposal.tx_hash)) ?? undefined
+      if (!receipt) throw new Refusal('Tempo does not have this transaction yet.', 404)
+      receipts.set(proposal.tx_hash, receipt)
+    }
+    return c.json(receipt)
   })
 
   // A proposer can withdraw an open proposal.

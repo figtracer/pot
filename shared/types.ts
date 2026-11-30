@@ -65,6 +65,17 @@ export type Proposal = {
   createdAt: number
 }
 
+/** What Tempo recorded for a landed proposal. */
+export type Receipt = {
+  hash: string
+  ok: boolean
+  block: number
+  // When the block was made, in milliseconds, or null when Tempo did not say.
+  at: number | null
+  // The fee the pot paid, in base units of `token`.
+  fee: { token: Address; amount: string } | null
+}
+
 export type Pot = {
   id: string
   name: string

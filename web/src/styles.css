@@ -679,6 +679,367 @@ ol {
   color: var(--soft);
 }
 
+/* The account's rule: how many signatures move money, and whose. */
+
+.seat {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-style: normal;
+  border: 1px solid var(--line-strong);
+  transition:
+    background 0.3s,
+    color 0.3s,
+    border-color 0.3s;
+}
+
+.seat[data-on='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--bg);
+}
+
+.account {
+  display: grid;
+  gap: 8px;
+  animation: rise 0.2s ease-out;
+}
+
+.account-rule {
+  width: 100%;
+  display: flex;
+  align-items: stretch;
+  text-align: left;
+  border: 1px solid var(--line-strong);
+  background: var(--fill);
+}
+
+.account-rule:hover {
+  border-color: var(--ink);
+}
+
+.account-number {
+  display: flex;
+  align-items: baseline;
+  padding: 10px 14px 9px;
+  font-family: var(--mono);
+  font-size: 30px;
+  letter-spacing: -0.06em;
+  color: var(--mute);
+  border-right: 1px solid var(--line);
+}
+
+.account-number b {
+  font-weight: 500;
+  color: var(--ink);
+  text-shadow: 0 0 26px rgba(200, 195, 255, 0.55);
+}
+
+.account-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 12px;
+}
+
+.account-text strong {
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.account-text em,
+.account-foot {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.account-crew {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px;
+}
+
+.account-foot {
+  display: flex;
+  gap: 10px;
+}
+
+.account-foot button {
+  color: var(--soft);
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.account-foot a {
+  margin-left: auto;
+  text-decoration: none;
+}
+
+.account-foot button:hover,
+.account-foot a:hover {
+  color: var(--ink);
+}
+
+/* A request's signers: a bar with one part for each signature the rule
+   needs, then every member with what they did. */
+
+.signers {
+  display: grid;
+  gap: 8px;
+}
+
+.meter {
+  display: flex;
+  gap: 3px;
+  height: 6px;
+}
+
+.meter i {
+  flex: 1;
+  border: 1px solid var(--line-strong);
+  transition:
+    background 0.4s,
+    box-shadow 0.4s;
+}
+
+.meter i[data-on='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  box-shadow: 0 0 14px rgba(200, 195, 255, 0.6);
+}
+
+.signers-count {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.signers-count b {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.signers-count span {
+  color: var(--ink);
+  padding: 0 5px;
+  background: var(--line);
+}
+
+.signers-count span[data-done='true'] {
+  color: var(--soft);
+  background: none;
+  padding: 0;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.signers-list {
+  display: grid;
+  border: 1px solid var(--line);
+}
+
+.signer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.signer:last-child {
+  border-bottom: 0;
+}
+
+.signer-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 14px;
+  color: var(--soft);
+}
+
+.signer[data-on='true'] .signer-name {
+  color: var(--ink);
+}
+
+.signer-name em,
+.signer-state {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  color: var(--mute);
+}
+
+.signer-state {
+  flex: none;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.signer-state[data-on] {
+  color: var(--ink);
+}
+
+.signer .chip {
+  flex: none;
+  padding: 6px 10px;
+}
+
+/* One line under the 3D pot. Taps fall through it to the pot. */
+
+.caption {
+  position: fixed;
+  left: 0;
+  right: 420px;
+  bottom: 38px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+  animation: rise 0.4s ease-out;
+}
+
+.caption-crew {
+  display: flex;
+  gap: 16px;
+}
+
+.caption-seat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+  transition: color 0.3s;
+}
+
+.caption-seat[data-on='true'] {
+  color: var(--ink);
+}
+
+.caption[data-live='false'] .caption-crew {
+  opacity: 0.6;
+}
+
+.caption-line {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--soft);
+  text-align: center;
+}
+
+.caption-line b {
+  font-weight: 400;
+  color: var(--ink);
+  text-shadow: 0 0 22px rgba(200, 195, 255, 0.7);
+}
+
+/* What Tempo recorded for a landed proposal. */
+
+.item-wrap {
+  flex-wrap: wrap;
+}
+
+button.item-side {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+}
+
+button.item-side:hover {
+  color: var(--ink);
+}
+
+.receipt {
+  flex-basis: 100%;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--fill);
+  box-shadow: 0 0 40px rgba(185, 180, 255, 0.1);
+  animation: rise 0.25s ease-out;
+}
+
+.receipt-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.receipt-head b {
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.receipt dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  border-top: 1px solid var(--line);
+}
+
+.receipt dt,
+.receipt dd {
+  margin: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  min-width: 0;
+}
+
+.receipt dt {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mute);
+  padding-top: 9px;
+}
+
+.receipt dd em {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--mute);
+}
+
+.receipt .chip {
+  justify-self: start;
+}
+
 /* Plain lists: pots, activity, members. */
 
 .list {
@@ -1131,6 +1492,32 @@ a.chip {
       #b4fff0 78%,
       transparent
     );
+  }
+
+  /* The caption sits at the foot of the pot's part of the page and scrolls
+     with it. The panel's top margin moves the frame down with it, so the
+     frame's top edge is the panel's. */
+  .caption {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: auto;
+    transform: translateY(-100%);
+    animation: none;
+    gap: 9px;
+    padding: 0 16px 14px;
+  }
+
+  .caption-crew {
+    gap: 12px;
+  }
+
+  .caption-seat {
+    font-size: 10px;
+  }
+
+  .caption-line {
+    font-size: 10.5px;
   }
 
   .veil {

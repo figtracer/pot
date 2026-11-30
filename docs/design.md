@@ -49,7 +49,8 @@ stay the same.
   Tempo. `index.ts` runs it on Bun with a SQLite file, and `worker.ts` runs it
   on Cloudflare Workers with the store in one Durable Object.
 - `web/` is the client: `keys.ts` holds the keys and everything that signs,
-  `PotPage.tsx` the lobby and the pot, `ui.tsx` the overlay's parts, `sound.ts`
+  `PotPage.tsx` the lobby and the pot, `multisig.tsx` the rule, a request's
+  signers and a landed transaction, `ui.tsx` the overlay's parts, `sound.ts`
   the synthesized sounds.
 - `web/src/scene/` is the 3D pot. `types.ts` is the contract between its
   parts: `stage.ts` (renderer, light, camera), `vessel.ts` (the ceramic pot, its

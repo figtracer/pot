@@ -5,7 +5,7 @@ import { parseUnits } from 'viem'
 import { Account, AccountConfig, Actions, createClient, P256 } from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
 import { currencies, decimals } from '../shared/money'
-import type { Address, Owner } from '../shared/types'
+import type { Address, Owner, Receipt } from '../shared/types'
 
 const token = currencies[0]!.token
 
@@ -114,4 +114,31 @@ export async function balances(address: Address) {
 
 export async function fund(address: Address) {
   await Actions.faucet.fundSync(client, { account: address })
+}
+
+// Where Tempo collects the fee, and the topic of a token transfer.
+const FEES = '0xfeec000000000000000000000000000000000000'
+const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef'
+
+type RawLog = { address: Address; topics: string[]; data: string; blockTimestamp?: string }
+
+/** What Tempo recorded for a landed transaction: its block, its time and its fee. */
+export async function receipt(hash: string): Promise<Receipt | null> {
+  const raw = (await client.request({
+    method: 'eth_getTransactionReceipt',
+    params: [hash],
+  } as never)) as { blockNumber: string; status: string; logs: RawLog[] } | null
+  if (!raw) return null
+  // The fee is a transfer from the pot to the fee collector, in the fee's currency.
+  const paid = raw.logs.find(
+    (log) => log.topics[0] === TRANSFER && log.topics[2]?.toLowerCase().endsWith(FEES.slice(2)),
+  )
+  const stamp = raw.logs.find((log) => log.blockTimestamp)?.blockTimestamp
+  return {
+    hash,
+    ok: raw.status === '0x1',
+    block: Number(raw.blockNumber),
+    at: stamp ? Number(stamp) * 1000 : null,
+    fee: paid ? { token: paid.address, amount: BigInt(paid.data).toString() } : null,
+  }
 }

@@ -26,6 +26,11 @@ approve it. No seed phrase, no hardware wallet and no contract.
   balance stay the same.
 - Approval is Face ID or Touch ID. Any 3 of 5 friends, or any rule that weights
   and a threshold can express.
+- Every request shows its signers: who signed, who has not, and how many
+  signatures are still needed. The rule, such as 2 of 3, stays on screen with
+  the account's address.
+- A landed request opens as the transaction Tempo recorded: the signers, the
+  fee, the block and a link to the explorer.
 - A pot holds several currencies at once, and each payment picks one.
 - A pot can be a bounty board. Its members post bounties, anyone with the link
   claims one with a link to their work, and the members approve the payout.

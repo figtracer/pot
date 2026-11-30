@@ -6,7 +6,7 @@
 import { expect, test } from 'bun:test'
 import { Account, createClient, P256 } from 'viem/tempo'
 import { decode } from '../shared/wire'
-import type { Pot } from '../shared/types'
+import type { Pot, Receipt } from '../shared/types'
 
 // Set POT_URL to test a running server, such as `wrangler dev`, in place of
 // the in-process one.
@@ -102,6 +102,14 @@ test('a pot pays, gains a member and loses one', async () => {
   expect(pot.proposals[0]!.status).toBe('sent')
   const paid = await client.token.getBalance({ account: dana.address, token })
   expect(paid.amount).toBe(12_500_000n)
+
+  // The receipt says what Tempo recorded: the block, and the fee in the payment's currency.
+  const receipt = await call<Receipt>(`/proposals/${pot.proposals[0]!.id}/receipt`)
+  expect(receipt).toMatchObject({ hash: pot.proposals[0]!.txHash, ok: true })
+  expect(receipt.block).toBeGreaterThan(0)
+  expect(receipt.at).toBeGreaterThan(0)
+  expect(receipt.fee!.token).toBe(token)
+  expect(BigInt(receipt.fee!.amount)).toBeGreaterThan(0n)
 
   // The pot holds four currencies, and a payment can use any of them.
 

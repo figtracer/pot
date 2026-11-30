@@ -21,10 +21,13 @@ export function Page({
   children,
   onHome,
   color,
+  stage,
 }: {
   children: ReactNode
   onHome?: () => void
   color?: string
+  // What lies over the 3D pot, outside the panel.
+  stage?: ReactNode
 }) {
   const [muted, setMutedState] = useState(isMuted())
   return (
@@ -44,6 +47,7 @@ export function Page({
           sound {muted ? 'off' : 'on'}
         </button>
       </header>
+      {stage}
       <main className="panel">{children}</main>
     </div>
   )
