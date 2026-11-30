@@ -1,0 +1,3 @@
+# Tests live in ./test. Without this, `bun test` also runs copies under out/.
+[test]
+root = "./test"

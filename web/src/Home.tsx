@@ -1,5 +1,5 @@
 // The first screen: your pots, and two ways to start a new one. Open a pot
-// with friends, or try one alone.
+// with friends.
 
 import { useEffect, useRef, useState } from 'react'
 import type { Glaze } from '../../shared/money'

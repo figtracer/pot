@@ -126,6 +126,16 @@ type Props = {
   go: Shell['go']
 }
 
+/**
+ * An amount as it is signed: two decimals as money has, and more only when the
+ * amount has them, so "0.000001" never reads as "0.00".
+ */
+const exact = (amount: string) => {
+  const [whole = '0', part = ''] = amount.split('.')
+  const decimals = part.replace(/0+$/, '').padEnd(2, '0')
+  return `${Number(whole).toLocaleString('en-US')}.${decimals}`
+}
+
 /** Copies text. Where the browser has no clipboard, or refuses, it rejects. */
 const toClipboard = (text: string) =>
   navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('none'))
@@ -172,11 +182,16 @@ function AddressBox({ address, say }: { address: string; say: Shell['say'] }) {
 }
 
 /**
- * Hands a link to the phone's share sheet, so it can go to any chat. Where
- * there is no share sheet, as on most desktops, the link is copied.
+ * Hands a link to the phone's share sheet, so it can go to any chat. On a
+ * desktop the link is copied.
  */
 function share(url: string, text: string, say: Shell['say']) {
-  if (navigator.share) navigator.share({ text, url }).catch(() => {})
+  // Desktop browsers have `navigator.share` too, but there it shows little or nothing, so
+  // only a touch screen gets the share sheet.
+  if (navigator.share && matchMedia('(pointer: coarse)').matches)
+    navigator.share({ text, url }).catch((error: Error) => {
+      if (error?.name !== 'AbortError') copy(url, say, 'Link')
+    })
   else copy(url, say, 'Link')
 }
 
@@ -557,7 +572,23 @@ function Open({ pot, busy, run, say, go }: Props) {
     pot.balances.find((b) => same(b.token, token ?? ''))?.token ?? pot.balances[0]?.token,
   )
   const sending = currencyOf(addToken ?? undefined)
-  const ready = /^\d{1,9}(\.\d{1,6})?$/.test(amount) && Number(amount) > 0 && isAddress(to)
+  const sound = /^\d{1,9}(\.\d{1,2})?$/.test(amount) && Number(amount) > 0
+  const holds = dollars(pot.balances.find((b) => same(b.token, paying.token))?.amount ?? '0')
+  // Why the payment cannot be asked for yet, said in the sheet and not after a round trip.
+  const trouble = !amount
+    ? null
+    : !sound
+      ? 'Give an amount such as 12.50.'
+      : Number(amount) > holds
+        ? `The pot holds $${holds.toFixed(2)} ${paying.symbol}.`
+        : !to
+          ? null
+          : !isAddress(to)
+            ? 'That address is not valid.'
+            : /^0x0{40}$/i.test(to) || same(to, pot.address ?? '')
+              ? 'Pick someone other than the pot itself.'
+              : null
+  const ready = sound && isAddress(to) && !trouble
 
   const propose = (body: Record<string, unknown>) =>
     run('Asking the group…', async () => {
@@ -566,11 +597,22 @@ function Open({ pot, busy, run, say, go }: Props) {
       return next
     })
 
+  // The form empties only when the request was made. A refusal keeps what was typed.
   const pay = () =>
-    propose({ kind: 'pay', to, amount, memo, token: paying.token }).then(() => {
+    run('Asking the group…', async () => {
+      const next = await api(`/pots/${pot.id}/proposals`, {
+        kind: 'pay',
+        to,
+        amount,
+        memo,
+        token: paying.token,
+        by: proposer!.address,
+      })
+      setSheet(null)
       setAmount('')
       setTo('')
       setMemo('')
+      return next
     })
 
   const approve = (proposal: Proposal, key: HeldKey) =>
@@ -624,8 +666,7 @@ function Open({ pot, busy, run, say, go }: Props) {
   const title = (p: Proposal) => {
     if (p.kind !== 'pay') return (p.detail as ConfigDetail).summary
     const detail = p.detail as PayDetail
-    const sum = usd(String(Math.round(Number(detail.amount) * 1e6)))
-    return `Pay $${sum} to ${who(detail.to) ?? short(detail.to)}`
+    return `Pay $${exact(detail.amount)} to ${who(detail.to) ?? short(detail.to)}`
   }
 
   /** The link that opens the pot on one request, with its own preview in a chat. */
@@ -803,14 +844,21 @@ function Open({ pot, busy, run, say, go }: Props) {
               <li key={p.id} className="item item-wrap" data-status={p.status}>
                 <span className="item-main">
                   {p.status === 'sent' ? title(p).replace(/^Pay /, 'Paid ') : title(p)}
+                  {/* The memo has its own line, so a long one does not hide who approved. */}
+                  {p.kind === 'pay' && (p.detail as PayDetail).memo ? (
+                    <em>
+                      {currencyOf((p.detail as PayDetail).token).symbol} ·{' '}
+                      {(p.detail as PayDetail).memo}
+                    </em>
+                  ) : null}
                   <em>
-                    {p.kind === 'pay' && (p.detail as PayDetail).memo
-                      ? `${(p.detail as PayDetail).memo} · `
-                      : ''}
                     {p.status === 'sent'
                       ? `approved by ${p.approvals.map((a) => who(a) ?? short(a)).join(' + ')} · ${ago(p.createdAt)}`
                       : p.status === 'void'
-                        ? 'cancelled'
+                        ? // A member cancelled it, or a change of members ended it.
+                          /^cancelled/i.test(p.error ?? 'Cancelled')
+                          ? 'cancelled'
+                          : `ended · ${p.error}`
                         : `failed · ${p.error ?? ''}`}
                   </em>
                 </span>
@@ -952,7 +1000,7 @@ function Open({ pot, busy, run, say, go }: Props) {
             placeholder="dinner"
             onChange={(e) => setMemo(e.target.value)}
           />
-          <p className="fine">Nothing moves until {rule(pot)} approve.</p>
+          <p className="fine">{trouble ?? `Nothing moves until ${rule(pot)} approve.`}</p>
           <Button tone="go" disabled={!ready || Boolean(busy)} onClick={pay}>
             {busy ?? 'Ask the group'}
           </Button>

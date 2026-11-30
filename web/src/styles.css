@@ -233,6 +233,8 @@ ol {
   backdrop-filter: blur(34px) saturate(1.3);
   border-left: 1px solid var(--line);
   overflow-y: auto;
+  /* Nothing in the panel may push it sideways. */
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -273,9 +275,11 @@ ol {
 
 .tabpot {
   flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  /* A long name ends in an ellipsis, so the other tabs and "+ New" stay in reach. */
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 0 0 12px;
   margin-bottom: -1px;
   font-family: var(--mono);
@@ -287,8 +291,10 @@ ol {
 }
 
 .tabpot i {
+  display: inline-block;
   width: 7px;
   height: 7px;
+  margin-right: 8px;
   outline: 1px solid var(--line);
 }
 
@@ -322,6 +328,8 @@ ol {
   font-weight: 400;
   letter-spacing: -0.03em;
   line-height: 1.1;
+  /* A name with no spaces still breaks inside the panel. */
+  overflow-wrap: anywhere;
 }
 
 .lede {
@@ -523,6 +531,7 @@ ol {
 .request-title {
   font-size: 17px;
   letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
 }
 
 .request-meta {
@@ -960,6 +969,8 @@ button.item-side:hover {
 
 .list {
   display: grid;
+  /* One column that never grows past the panel, however long a line in it is. */
+  grid-template-columns: minmax(0, 1fr);
   border-top: 1px solid var(--line);
 }
 
