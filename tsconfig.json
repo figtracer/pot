@@ -26,5 +26,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
-  }
+  },
+  // Films, frames and scratch scripts land in `out`.
+  "exclude": ["node_modules", "out", "web/dist"]
 }
