@@ -60,8 +60,8 @@ bun install
 bun run dev
 ```
 
-Open <http://localhost:5173> and press **Try it alone**. The pot fills with test
-dollars from the faucet. The panel lists what to do next: press **Pay**, pick an
+Open <http://localhost:5173> and press **Try it alone**. The pot gets $800 of test
+dollars. The panel lists what to do next: press **Pay**, pick an
 amount, a currency and a friend, then press **Approve**, or knock on the pot.
 
 To host it, pick one:
@@ -156,6 +156,7 @@ a payment. A new person asks to join from the invite link.
 | Refuse or delay a proposal | Yes |
 | See each pot's members, balances and payments | Yes |
 | Lose the configuration of a pot that never transacted | Yes |
+| Hold test money, in a key of its own, and give it to pots | Yes |
 
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See

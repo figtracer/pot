@@ -1,7 +1,9 @@
 // Everything the server does on Tempo. It holds no member key: it prepares
-// requests, combines the members' approvals and submits them.
+// requests, combines the members' approvals and submits them. Its one key of
+// its own is the tap, which holds test money and gives pots their share.
 
 import { parseUnits } from 'viem'
+import { generatePrivateKey } from 'viem/accounts'
 import { Account, AccountConfig, Actions, createClient, P256 } from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
 import { currencies, decimals } from '../shared/money'
@@ -112,8 +114,28 @@ export async function balances(address: Address) {
   return currencies.map((c, i) => ({ token: c.token, amount: amounts[i]!.amount.toString() }))
 }
 
-export async function fund(address: Address) {
-  await Actions.faucet.fundSync(client, { account: address })
+/** Test dollars of each currency that a pot gets at one time. */
+const GRANT = parseUnits('400', decimals)
+
+export const newTap = generatePrivateKey
+
+/**
+ * Gives a pot test money. The faucet pays a million of each dollar, which no
+ * group holds, so it fills the tap and the tap pays the pot a likely amount.
+ */
+export async function fund(address: Address, tap: `0x${string}`) {
+  const account = Account.fromSecp256k1(tap)
+  const held = await balances(account.address)
+  if (held.some((b) => BigInt(b.amount) < GRANT * 2n))
+    await Actions.faucet.fundSync(client, { account: account.address })
+  await client.sendTransactionSync({
+    account,
+    calls: currencies.map((c) =>
+      Actions.token.transfer.call({ amount: GRANT, to: address, token: c.token }),
+    ),
+    // Its own nonce sequence, so two pots can fill at the same time.
+    nonceKey: BigInt(P256.randomPrivateKey()) >> 8n,
+  } as never)
 }
 
 // Where Tempo collects the fee, and the topic of a token transfer.

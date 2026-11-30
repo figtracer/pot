@@ -632,12 +632,12 @@ export function createApi(
     return c.json(await view(row.id))
   })
 
-  // Adds test dollars from the testnet faucet.
+  // Adds test dollars from the tap, which the testnet faucet fills.
   api.post('/pots/:id/fund', async (c) => {
     const row = potRow(c.req.param('id'))
     if (!row.address) throw new Refusal('Close the lobby first.', 409)
     limit(`fund:${row.id}`, 8, 60_000)
-    await chain.fund(row.address)
+    await chain.fund(row.address, tap())
     await bot?.say(row.id, 'Test money went into the pot.')
     balances.delete(row.address)
     return c.json(await view(row.id))
@@ -919,6 +919,12 @@ export function createApi(
 
   const setting = (key: string) =>
     (db.get('SELECT value FROM settings WHERE key = ?', key) as { value: string } | null)?.value
+
+  // The key of the tap. It is made at first use and holds only test money.
+  const tap = () => {
+    db.run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', 'tap', chain.newTap())
+    return setting('tap') as `0x${string}`
+  }
 
   // The bot's name, so the web app can say how to add it to a chat.
   api.get('/telegram', (c) => c.json({ username: (bot && setting('bot')) || null }))
