@@ -18,6 +18,9 @@ export type Key = NewMember & {
   privateKey?: `0x${string}`
   // The person at this browser, as opposed to a demo friend.
   self: boolean
+  // Made for the solo demo. Such a key acts in its demo pot only: it is never the
+  // person's key for a real pot, and it leaves with the demo pot.
+  demo?: boolean
 }
 
 const store = 'pot:keys'
@@ -36,20 +39,27 @@ function save(key: Key) {
   return key
 }
 
-export const self = () => keys().find((k) => k.self)
+/** The person's own key, for real pots. A demo key is not one. */
+export const self = () => keys().find((k) => k.self && !k.demo)
 
-/** Takes the keys of a pot's demo friends out of this browser. The person's own key stays. */
+/** Takes the keys of a pot's demo members out of this browser. The person's own key stays. */
 export function dropFriends(pot: Pot) {
   const members = new Set(pot.members.map((m) => m.address.toLowerCase()))
-  const kept = keys().filter((k) => k.self || !members.has(k.address.toLowerCase()))
+  const kept = keys().filter((k) => (k.self && !k.demo) || !members.has(k.address.toLowerCase()))
   localStorage.setItem(store, JSON.stringify(kept))
+}
+
+/** Takes keys out of this browser, such as those of a demo pot that was not built. */
+export function drop(made: Key[]) {
+  const gone = new Set(made.map((k) => k.address))
+  localStorage.setItem(store, JSON.stringify(keys().filter((k) => !gone.has(k.address))))
 }
 
 export const passkeysWork = () =>
   typeof window.PublicKeyCredential === 'function' && window.isSecureContext
 
 /** A key that lives in this browser only. */
-export function createLocal(name: string, isSelf: boolean): Key {
+export function createLocal(name: string, isSelf: boolean, demo = false): Key {
   const privateKey = P256.randomPrivateKey()
   const account = signer({ kind: 'local', privateKey } as Key)
   return save({
@@ -60,6 +70,7 @@ export function createLocal(name: string, isSelf: boolean): Key {
     kind: 'local',
     privateKey,
     self: isSelf,
+    ...(demo ? { demo } : {}),
   })
 }
 

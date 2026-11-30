@@ -4,7 +4,16 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Glaze } from '../../shared/money'
 import { api, known, remember } from './api'
-import { asMember, createLocal, createPasskey, findPasskey, passkeysWork, self } from './keys'
+import {
+  asMember,
+  createLocal,
+  createPasskey,
+  drop,
+  findPasskey,
+  type Key,
+  passkeysWork,
+  self,
+} from './keys'
 import type { Shell } from './main'
 import { withDirector } from './Scene'
 import { Button, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
@@ -83,23 +92,40 @@ export function Home({ go, say }: Shell) {
   // see the whole flow. No button opens it: the address `/?demo` does, for the
   // films and for a look alone. `pot` and `me` in the address name the pot and
   // the person. Its keys are browser keys, so it asks for nothing.
-  const demo = () =>
+  const demo = (pot: string | null, person: string | null) =>
     run('Building a demo pot…', async () => {
-      const asked = new URLSearchParams(location.search)
-      const title = asked.get('pot')?.slice(0, 32) || 'Demo pot'
-      const key = self() ?? createLocal(asked.get('me')?.slice(0, 24) || 'You', true)
-      const friends = [createLocal('Bea', false), createLocal('Caio', false)]
-      const created = await api<{ id: string; creatorToken: string }>('/pots', {
-        name: title,
-        demo: true,
-        color,
-        member: asMember(key),
-      })
-      for (const friend of friends) await api(`/pots/${created.id}/members`, asMember(friend))
-      await api(`/pots/${created.id}/seal`, { threshold: 2, creatorToken: created.creatorToken })
-      await api(`/pots/${created.id}/fund`, {}).catch(() => {})
-      remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
-      go(`/p/${created.id}`)
+      const title = pot?.trim().slice(0, 32) || 'Demo pot'
+      // The demo's keys are marked as such: they act in this pot only and leave with it.
+      const made: Key[] = []
+      const local = (name: string, isSelf: boolean) => {
+        const key = createLocal(name, isSelf, true)
+        made.push(key)
+        return key
+      }
+      let created: { id: string; creatorToken: string } | undefined
+      try {
+        const key = self() ?? local(person?.trim().slice(0, 24) || 'You', true)
+        created = await api<{ id: string; creatorToken: string }>('/pots', {
+          name: title,
+          demo: true,
+          color,
+          member: asMember(key),
+        })
+        for (const name of ['Bea', 'Caio'])
+          await api(`/pots/${created.id}/members`, asMember(local(name, false)))
+        await api(`/pots/${created.id}/seal`, { threshold: 2, creatorToken: created.creatorToken })
+        await api(`/pots/${created.id}/fund`, {}).catch(() => {})
+        remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
+        go(`/p/${created.id}`)
+      } catch (error) {
+        // A demo that was not built leaves nothing behind: no keys here, no pot there.
+        drop(made)
+        if (created)
+          void api(`/pots/${created.id}/delete`, { creatorToken: created.creatorToken }).catch(
+            () => {},
+          )
+        throw error
+      }
     })
 
   const signIn = () =>
@@ -107,6 +133,7 @@ export function Home({ go, say }: Shell) {
       const { pots } = await findPasskey()
       for (const p of pots) remember(p)
       if (pots[0]) go(`/p/${pots[0].id}`)
+      else say('This passkey is in no pot yet. Open one, or ask a friend for a link.')
     })
 
   const wantsDemo = new URLSearchParams(location.search).has('demo')
@@ -114,16 +141,26 @@ export function Home({ go, say }: Shell) {
   useEffect(() => {
     if (!wantsDemo || started.current) return
     started.current = true
-    void demo()
+    const asked = new URLSearchParams(location.search)
+    // The address loses `?demo` first, so Back from the pot does not build one more.
+    history.replaceState(null, '', '/')
+    void demo(asked.get('pot'), asked.get('me'))
   }, [wantsDemo])
 
   return (
     <Page color={color}>
       <Switcher go={go} />
 
-      {passkeysWork() ? (
-        <button className="quiet signin" disabled={Boolean(busy)} onClick={signIn}>
-          I already have a passkey
+      {/* For someone who has pots on another device. This browser needs it only while it
+          holds no key or no pot. */}
+      {passkeysWork() && (!me || !pots.length) ? (
+        <button
+          className="quiet signin"
+          title="Find your pots with the passkey you joined them with"
+          disabled={Boolean(busy)}
+          onClick={signIn}
+        >
+          Sign in
         </button>
       ) : null}
 
