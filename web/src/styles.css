@@ -1474,6 +1474,8 @@ a.chip {
     border-left: 0;
     border-top: 1px solid var(--line);
     overflow: visible;
+    /* Over the bar: the panel covers it when the page scrolls. */
+    z-index: 3;
   }
 
   .panel::before {
