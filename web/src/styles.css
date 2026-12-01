@@ -291,7 +291,8 @@ ol {
   width: 7px;
   height: 7px;
   margin-right: 8px;
-  outline: 1px solid var(--line);
+  /* A dark glaze still shows as a square on the dark page. */
+  outline: 1px solid var(--line-strong);
 }
 
 .tabpot:hover {
@@ -876,7 +877,7 @@ ol {
 }
 
 .caption[data-live='false'] .caption-crew {
-  opacity: 0.6;
+  opacity: 0.85;
 }
 
 .caption-line {
@@ -1034,9 +1035,10 @@ button.item:hover .item-side {
   color: var(--mute);
 }
 
+/* Dimmed, but its small line stays readable. */
 .item[data-status='void'] .item-main,
 .item[data-status='failed'] .item-main {
-  opacity: 0.5;
+  opacity: 0.72;
 }
 
 .avatar {
@@ -1224,7 +1226,8 @@ a.chip {
   max-height: 86dvh;
   overflow-y: auto;
   padding: 24px;
-  background: rgba(14, 14, 17, 0.94);
+  /* Nearly solid, so the page under a sheet does not read through it. */
+  background: rgba(14, 14, 17, 0.985);
   border: 1px solid var(--line-strong);
   box-shadow:
     0 30px 90px rgba(0, 0, 0, 0.6),
@@ -1542,11 +1545,12 @@ a.chip {
     inset: -12px -6px;
   }
 
+  /* Under the name and the speaker, so a message covers neither. */
   .toast {
     left: 16px;
     right: 16px;
     bottom: auto;
-    top: 56px;
+    top: 84px;
     max-width: none;
   }
 }

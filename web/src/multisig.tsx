@@ -92,6 +92,8 @@ export function Approvals({
 }) {
   const have = Math.min(weightOf(pot, proposal), pot.threshold)
   const left = pot.threshold - have
+  // Where a member counts for more than one, the numbers are votes, not people.
+  const weighted = activeOf(pot).some((m) => m.weight > 1)
   const waiting = keys.filter((k) => !approved(proposal, k.address))
   const mine = waiting.find((k) => k.self)
   const friends = waiting.filter((k) => !k.self)
@@ -111,9 +113,15 @@ export function Approvals({
       </ul>
       <p className="approvals-count">
         <b>
-          {have} of {pot.threshold} approved
+          {have} of {pot.threshold} {weighted ? 'votes' : 'approved'}
         </b>
-        <span>{left ? `${left} more to send it` : (proposal.error ?? 'Sending…')}</span>
+        <span>
+          {left
+            ? weighted
+              ? `${left} more ${left === 1 ? 'vote' : 'votes'} to send it`
+              : `${left} more to send it`
+            : (proposal.error ?? 'Sending…')}
+        </span>
       </p>
       {left && mine ? (
         <Button tone="go" disabled={busy} onClick={() => onApprove(mine)}>
