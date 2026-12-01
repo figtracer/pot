@@ -76,8 +76,7 @@ server that is already up, such as `wrangler dev`.
 ## Keys
 
 A member's key is a passkey bound to the app's domain. The same passkey serves
-every pot that person joins, and "I have a passkey" finds their pots on a new
-device.
+every pot that person joins, and Sign in finds their pots on a new device.
 
 A `local` key is a P-256 key in the browser's storage. It exists for the solo
 demo's two friends and as a fallback where passkeys do not work. It is not safe
@@ -92,40 +91,72 @@ the pot, to turn down a request to join and to put the pot in a chat. The body
 names the member in `by` and carries the token in `memberToken`. An approval
 needs no token, because it is a signature.
 
-A token is given only against a signature of the member's key. To open a pot or
-to join one gives none, and no view of the pot carries one. A request to join
-proves no key: anyone with the link can send one under any address. So a person
-who joins under someone else's address gets a row in the pot and nothing more,
-and only the holder of the key can act as that member.
+A token is given only against a signature of the member's key, and no view of
+the pot carries one. A request to open a pot or to join one can carry that
+signature, and then its answer has the member's token. A browser key always
+sends it, because it signs in silence. A passkey does not: that would be one
+more prompt, so its device signs in at the key's first request in the pot.
+
+A request to join with no signature proves no key: anyone with the link can send
+one under any address. The server checks only that the public key in the request
+is the key of that address, so the person needs the public key too, which is
+public once the key has approved a transaction. Such a person gets a row in the
+pot and nothing more. The holder of the key takes the row back: a request to
+join that carries the key's signature replaces the name, the credential id, the
+public key and the kind of an existing row, and keeps its status and its weight.
+The web client sends that request when the pot shows the key's address under
+another name. In a lobby, the creator can also take any member out.
 
 To get its tokens, a key signs in. `POST /api/challenge` returns 32 random
-bytes for an address. They last five minutes and one answer uses them up. The
-key signs `keccak256("Pot sign-in v1: " || challenge)`, and `POST /api/tokens`
-answers that signature with the token of each pot the key is in. A member's
-token is made at the first such answer, and it stays the same after that, so a
-second device of the same passkey gets the same one. A person who was removed
-and joins again gets a new token. The prefix of the hash is the point. If the
-key signed the server's bytes as they came, a server could send the approval
-digest of a transaction as a challenge and get an approval for a payment that
-nobody saw. `shared/signin.ts` makes the hash for both sides.
+bytes. They last five minutes and one answer uses them up. A challenge that was
+asked for an address is for that key only. One that was asked for no address is
+for the key that answers it. The key signs
+`keccak256("Pot sign-in v1: " || challenge)`, and `POST /api/tokens` answers
+that signature with the token of each pot the key is in. A member's token is
+made at the first such answer, and it stays the same after that, so a second
+device of the same passkey gets the same one. A person who was removed and
+joins again gets a new token. The prefix of the hash is the point. If the key
+signed the server's bytes as they came, a server could send the approval digest
+of a transaction as a challenge and get an approval for a payment that nobody
+saw. `shared/signin.ts` makes the hash for both sides.
+
+A new device has the passkey and nothing else: no address, no public key and no
+list of pots. Sign in is one prompt. The device asks the browser for any passkey
+of the site to sign the sign-in hash, and sends `POST /api/signin` the
+credential id and the parts of the answer. A whole Tempo signature holds the
+public key, which the device does not have yet, so the server puts the parts
+together with the public key it stored for that credential id. It answers with
+the key's address, public key and name, and each pot with its token. A request
+to join can name any credential id, so only the rows of the address whose stored
+public key made the signature count. Nothing lists the pots of a key without
+this signature: the lookup by credential id that an earlier version had is gone,
+because the credential id of a browser key is made of its public address.
 
 The browser keeps the tokens with the key. The web client signs in when a key
-has no token for a pot, which is the case at the key's first request in a pot
-on a device. One answer carries the token of every pot the key is in at that
-time, so those pots need no sign-in of their own. A browser key signs in
-silence, and a
-passkey asks for Face ID or Touch ID once. When the server refuses a token, the
-answer carries `"code": "token"`, and the client signs in and sends the request
-once more.
+has no token for a pot. One answer carries the token of every pot the key is in
+at that time, so those pots need no sign-in of their own. A browser key signs in
+silence, and a passkey asks for Face ID or Touch ID once. When the server
+refuses a token, the answer carries `"code": "token"`, and the client signs in
+and sends the request once more.
+
+Safari lets a page ask for a passkey only right after a press, and a call to the
+server between the press and the prompt can make it refuse. So the client
+fetches a challenge before the press: when the home page loads, for Sign in, and
+when a pot's page shows a key that has no token for the pot. It fetches one
+again when the one it holds was used or is four minutes old. The challenge is
+for no address, so one serves whichever key proves next. A press fetches a
+challenge itself only when none waits.
 
 The tokens keep outsiders out. They do not bind the server, which stores them:
 the server can make any of those five requests itself. It still cannot approve.
 The bot needs no token. It asks inside the server, as the pot's own address,
 and never over the web.
 
-The challenges live in the server's memory, as the request limits do. On
-Cloudflare a Durable Object that restarts forgets them, and a sign-in that was
-under way is refused once and must be tried again.
+The challenges live in the server's memory, as the request limits and the count
+of tries of a submission do. On Cloudflare a Durable Object that restarts
+forgets them. A sign-in that was under way is refused once and must be tried
+again. A request that had its approvals and waited on Tempo is sent again when a
+member next looks at the pot.
 
 ## Roadmap
 
@@ -194,11 +225,13 @@ apps read them. The picture is one static image, `web/public/card.jpg`.
 
 - Members learn of a proposal from a link in their chat. Web push is not planned
   for the first version.
-- Anyone with a pot's link can read it and can ask to join. A request to join
-  carries no proof of its key, so a person can take a place in a lobby under
-  someone else's address and with a name of their choice. That gives them no
-  token and no approval, but the creator who closes the lobby must know who is
-  in it.
+- Anyone with a pot's link can read it and can ask to join. A person who knows
+  the public key of someone else can still take a place under that key, with a
+  name of their choice, until the holder of the key takes it back or the
+  creator takes it out of the lobby. That gives them no token and no approval.
+  In a pot that has started, a member who was let in under a wrong name keeps
+  that name until their own device joins again with a proof, and the web client
+  offers that only to a person who is not yet an active member.
 - The personal vault needs keys that do not sync between a person's devices.
   Browser passkeys on Apple devices sync through iCloud Keychain, so this preset
   needs a native helper that uses the Secure Enclave.

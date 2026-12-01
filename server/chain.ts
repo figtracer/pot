@@ -2,8 +2,10 @@
 // requests, combines the members' approvals and submits them. Its one key of
 // its own is the tap, which holds test money and gives pots their share.
 
+import * as Derived from 'ox/Address'
+import * as PublicKey from 'ox/PublicKey'
 import { SignatureEnvelope } from 'ox/tempo'
-import { concat, isAddressEqual, keccak256, parseUnits, zeroAddress } from 'viem'
+import { concat, getAddress, isAddressEqual, keccak256, parseUnits, zeroAddress } from 'viem'
 import { generatePrivateKey, toAccount } from 'viem/accounts'
 import { Account, AccountConfig, Actions, createClient, P256, Transaction } from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
@@ -180,6 +182,43 @@ export function signedBy(hash: `0x${string}`, address: Address, signature: strin
   } catch {
     // Text that is not a signature at all cannot be read.
     return false
+  }
+}
+
+/**
+ * The address of a P-256 public key, as viem's Tempo accounts derive it, or null for text that
+ * is no public key.
+ */
+export function addressOf(publicKey: string): Address | null {
+  try {
+    return getAddress(Derived.fromPublicKey(PublicKey.fromHex(publicKey as `0x${string}`)))
+  } catch {
+    return null
+  }
+}
+
+const hex = (value: unknown): value is `0x${string}` =>
+  typeof value === 'string' && /^0x[0-9a-f]+$/i.test(value)
+
+/**
+ * The signature of a passkey's answer, with the public key that the server stored. A device
+ * that signs in with a passkey it has not seen cannot make it: the public key is part of the
+ * signature, and the device learns that key only from the answer to the sign-in. So it sends
+ * the parts of the passkey's answer. Null for anything that is not such an answer.
+ */
+export function passkeySignature(publicKey: string, answer: unknown) {
+  try {
+    const { authenticatorData, clientDataJSON, r, s } = answer as Record<string, unknown>
+    if (!hex(authenticatorData) || typeof clientDataJSON !== 'string' || !hex(r) || !hex(s))
+      return null
+    return SignatureEnvelope.serialize({
+      type: 'webAuthn',
+      publicKey: PublicKey.fromHex(publicKey as `0x${string}`),
+      metadata: { authenticatorData, clientDataJSON },
+      signature: { r: BigInt(r), s: BigInt(s) },
+    })
+  } catch {
+    return null
   }
 }
 

@@ -4,10 +4,13 @@
 // It needs the network and the testnet faucet: `bun test`.
 
 import { Database } from 'bun:sqlite'
-import { expect, setSystemTime, test } from 'bun:test'
+import { expect, setSystemTime, spyOn, test } from 'bun:test'
 import { Hono } from 'hono'
+import * as Curve from 'ox/P256'
+import * as Passkey from 'ox/WebAuthnP256'
+import { toHex, zeroAddress } from 'viem'
 import { Account, createClient, P256 } from 'viem/tempo'
-import { createApi, type Db, schema } from '../server/app'
+import { createApi, type Db, limiter, schema } from '../server/app'
 import { withCard } from '../server/card'
 import * as chain from '../server/chain'
 import { signInHash } from '../shared/signin'
@@ -44,11 +47,12 @@ const calls = (send: (request: Request) => Response | Promise<Response>) =>
 
 const call = calls(send)
 
+// Where the headless keys say they sign, as a passkey's browser does.
+const site = { origin: 'http://pot.test', rpId: 'pot.test' }
+
 function person(name: string) {
-  const key = Account.fromHeadlessWebAuthn(P256.randomPrivateKey(), {
-    origin: 'http://pot.test',
-    rpId: 'pot.test',
-  })
+  const privateKey = P256.randomPrivateKey()
+  const key = Account.fromHeadlessWebAuthn(privateKey, site)
   const member = {
     name,
     address: key.address,
@@ -57,7 +61,7 @@ function person(name: string) {
     kind: 'local',
   }
   // The token the server gave this person in each pot, by pot id, when their key signed in.
-  return { key, member, address: key.address, tokens: {} as Record<string, string> }
+  return { key, privateKey, member, address: key.address, tokens: {} as Record<string, string> }
 }
 
 type Person = ReturnType<typeof person>
@@ -92,6 +96,31 @@ const challenge = async (who: Person, via = call) =>
 
 /** A person's answer to a sign-in challenge. */
 const signIn = (who: Person, asked: `0x${string}`) => who.key.sign({ hash: signInHash(asked) })
+
+/** Asks for a sign-in challenge that is for no address: the key that answers it is its key. */
+const anyChallenge = async (via = call) =>
+  (await via<{ challenge: `0x${string}` }>('/challenge', {})).challenge
+
+/** A proof of a person's key, as a request to open a pot or to join one carries it. */
+async function proofOf(who: Person, via = call) {
+  const asked = await anyChallenge(via)
+  return { challenge: asked, signature: await signIn(who, asked) }
+}
+
+/**
+ * The parts of a passkey's answer over `hash`, as a device sends them when it signs in with a
+ * passkey it has not seen. It has no public key to put in a whole signature.
+ */
+function parts(who: Person, hash: `0x${string}`) {
+  const { metadata, payload } = Passkey.getSignPayload({ ...site, challenge: hash })
+  const { r, s } = Curve.sign({ payload, privateKey: who.privateKey, hash: true })
+  return {
+    authenticatorData: metadata.authenticatorData,
+    clientDataJSON: metadata.clientDataJSON,
+    r: toHex(r),
+    s: toHex(s),
+  }
+}
 
 /**
  * Signs a person in with their key, which is the one way to a token. The person keeps the
@@ -337,8 +366,8 @@ test('a pot pays, gains a member and loses one', async () => {
 
 // The rest needs Tempo only to read a balance. Each test has its own server, so the limits
 // it runs into are its own.
-function server(options?: Parameters<typeof createApi>[1]) {
-  const sqlite = new Database(':memory:')
+// With `sqlite`, the server runs over a store that another one made, as after a restart.
+function server(options?: Parameters<typeof createApi>[1], sqlite = new Database(':memory:')) {
   sqlite.exec(schema)
   const bind = (params: unknown[]) => params as never[]
   const db: Db = {
@@ -347,7 +376,7 @@ function server(options?: Parameters<typeof createApi>[1]) {
     run: (sql, ...params) => void sqlite.query(sql).run(...bind(params)),
   }
   const app = new Hono().route('/api', createApi(db, options))
-  return { db, call: calls((request) => app.fetch(request)) }
+  return { db, sqlite, app, call: calls((request) => app.fetch(request)) }
 }
 
 test('a wrong request is refused by name, and leaves nothing behind', async () => {
@@ -392,6 +421,17 @@ test('a wrong request is refused by name, and leaves nothing behind', async () =
   await expect(
     call(`/pots/${id}/seal`, { threshold: 1, creatorToken, weights: [3, 2, 2] }),
   ).rejects.toThrow('Send the weights as an object')
+  // A weight is for a member. One for any other key is refused by name, not dropped.
+  const stranger = person('Stranger')
+  for (const key of [stranger.address, 'everyone'])
+    await expect(
+      call(`/pots/${id}/seal`, {
+        threshold: 1,
+        creatorToken,
+        weights: { [ana.address]: 2, [key]: 3 },
+      }),
+    ).rejects.toMatchObject({ status: 400, message: `No member has the key ${key}.` })
+  expect((await call(`/pots/${id}`)).status).toBe('lobby')
   pot = await call(`/pots/${id}/seal`, {
     threshold: 4,
     creatorToken,
@@ -412,6 +452,12 @@ test('a wrong request is refused by name, and leaves nothing behind', async () =
   await expect(pay({ to: [bruno.address] })).rejects.toThrow('The recipient address is not valid.')
   await expect(pay({ token: 7 })).rejects.toThrow('The currency address is not valid.')
   await expect(pay({ token: 'abc' })).rejects.toThrow('The pot does not hold that currency.')
+  for (const memo of [{ for: 'dinner' }, ['dinner'], 5, true])
+    await expect(pay({ memo })).rejects.toMatchObject({
+      status: 400,
+      message: 'Send the memo as text.',
+    })
+  expect(db.all('SELECT id FROM proposals')).toEqual([])
   await expect(call(`/pots/${id}/proposals`, { kind: 'remove', ...as(ana, id) })).rejects.toThrow(
     'The member address is not valid.',
   )
@@ -488,6 +534,20 @@ test('requests to join cannot fill a pot, and every open request shows', async (
   expect(pot.proposals).toHaveLength(41)
   expect(pot.proposals[0]!.id).toBe('request45')
   expect(pot.proposals[40]).toMatchObject({ id: 'request0', status: 'open', wire: '{}' })
+
+  // A pot holds 40 open requests at most, so the view has an end. The next one is refused
+  // until one of them closes. Then a new one gets to Tempo, which turns it down only because
+  // the pot is empty.
+  const pay = () =>
+    call(`/pots/${id}/proposals`, { kind: 'pay', ...as(ana, id), to: bruno.address, amount: '1' })
+  for (let n = 46; n < 85; n++) store(n, 'open')
+  await expect(pay()).rejects.toMatchObject({
+    status: 409,
+    message: 'This pot has 40 open requests. Approve or cancel some of them first.',
+  })
+  expect((await call(`/pots/${id}`)).proposals.filter((p) => p.status === 'open')).toHaveLength(40)
+  db.run("UPDATE proposals SET status = 'void' WHERE id = 'request0'")
+  await expect(pay()).rejects.toThrow('Tempo could not prepare this.')
 }, 60_000)
 
 /** Stores an open request of a member. A real one needs money in the pot. */
@@ -608,11 +668,13 @@ test("a request as a member needs that member's token", async () => {
   const pot = await admitted(requests, as(ana, id), dana)
   expect(pot.members.map((m) => m.name)).toEqual(['Ana', 'Bruno'])
 
-  // No view of the pot carries a token: not the pot, not its preview, not the sign-in lookup,
-  // and not the answer that Dana got when she asked to join.
-  for (const path of [`/pots/${id}`, `/pots/${id}/card`, '/credentials/Ana', '/credentials/Bruno'])
+  // No view of the pot carries a token: not the pot, not its preview, and not the answer
+  // that Dana got when she asked to join. The lookup of a key by its credential id is gone.
+  for (const path of [`/pots/${id}`, `/pots/${id}/card`])
     expect(shown(await call(path), ana, bruno, carla, dana, eve)).toEqual([])
   expect(shown([pot, answer], ana, bruno, carla, dana, eve)).toEqual([])
+  for (const path of ['/credentials/Ana', '/credentials/Bruno'])
+    await expect(call(path)).rejects.toMatchObject({ status: 404, message: 'No such route.' })
 }, 60_000)
 
 test('to join under the address of another person gives no token', async () => {
@@ -723,7 +785,7 @@ test('a key signs in for the tokens of its pots', async () => {
   let asked = await challenge(ana, call)
   expect(asked).toMatch(/^0x[0-9a-f]{64}$/)
   expect(await challenge(ana, call)).not.toBe(asked)
-  for (const address of [undefined, 'garbage', 5, [ana.address]])
+  for (const address of [null, 'garbage', 5, [ana.address]])
     await expect(call('/challenge', { address })).rejects.toThrow('The key address is not valid.')
 
   // Another key's signature does not sign Ana in. The try used the challenge up, so Ana's
@@ -806,6 +868,606 @@ test('a key signs in for the tokens of its pots', async () => {
   expect(await flood(() => challenge(ana, call))).toEqual(new Set([429]))
   expect(await flood(() => tokens(ana, made, '0x'))).toContain(429)
 }, 60_000)
+
+test('a passkey signs in with one answer, and nothing lists its pots without it', async () => {
+  const { db, call } = server()
+  const [ana, bruno, mallory] = ['Ana', 'Bruno', 'Mallory'].map(person) as [Person, Person, Person]
+  const first = await open(ana, { name: 'Rent' }, call)
+  await join(first.id, bruno, call)
+  const second = await open(ana, { name: 'Trip' }, call)
+  const left = await open(ana, { name: 'Left' }, call)
+  db.run("UPDATE members SET status = 'removed' WHERE pot_id = ?", left.id)
+  type SignedIn = {
+    address: string
+    publicKey: string
+    name: string
+    pots: { id: string; name: string; token: string }[]
+  }
+  const signin = (credentialId: unknown, asked: unknown, signature: unknown) =>
+    call<SignedIn>('/signin', { credentialId, challenge: asked, signature })
+  const ranOut = 'This sign-in ran out. Try again.'
+  const notTheirs = 'This is not the signature of this key.'
+  const noPots = 'This passkey is in no pot yet. Open one, or ask a friend for a link.'
+  const tokenless = () => db.all('SELECT DISTINCT token FROM members')
+
+  // A credential id used to be enough to read the public key, the name and the pots of a
+  // key, and the id of a browser key is made of its address. That lookup is gone.
+  for (const known of ['Ana', `local:${ana.address}`])
+    await expect(call(`/credentials/${encodeURIComponent(known)}`)).rejects.toMatchObject({
+      status: 404,
+      message: 'No such route.',
+    })
+
+  // A challenge with no address is for the key that answers it.
+  let asked = await anyChallenge(call)
+  expect(asked).toMatch(/^0x[0-9a-f]{64}$/)
+
+  // Another key's answer under Ana's credential id gets nothing, and it uses the challenge
+  // up: Ana's own answer to it comes too late.
+  await expect(signin('Ana', asked, parts(bruno, signInHash(asked)))).rejects.toMatchObject({
+    status: 403,
+    message: notTheirs,
+  })
+  await expect(signin('Ana', asked, parts(ana, signInHash(asked)))).rejects.toThrow(ranOut)
+
+  // A credential id that no member has is in no pot, and so is a value that is no id.
+  for (const unknown of ['Nobody', `local:${mallory.address}`, undefined, ['Ana']]) {
+    asked = await anyChallenge(call)
+    await expect(signin(unknown, asked, parts(ana, signInHash(asked)))).rejects.toMatchObject({
+      status: 404,
+      message: noPots,
+    })
+  }
+
+  // The key signs the sign-in hash. Its answer over the challenge itself is not one, and
+  // neither is a whole signature, text, or parts that are not all there.
+  asked = await anyChallenge(call)
+  await expect(signin('Ana', asked, parts(ana, asked))).rejects.toThrow(notTheirs)
+  asked = await anyChallenge(call)
+  const whole = parts(ana, signInHash(asked))
+  for (const junk of [
+    await signIn(ana, asked),
+    'hello',
+    undefined,
+    {},
+    { ...whole, r: 7 },
+    { ...whole, clientDataJSON: { type: 'webauthn.get' } },
+  ]) {
+    await expect(signin('Ana', asked, junk)).rejects.toThrow(notTheirs)
+    asked = await anyChallenge(call)
+  }
+
+  // A challenge lasts five minutes, and one that the server did not make is none.
+  const late = parts(ana, signInHash(asked))
+  setSystemTime(new Date(Date.now() + 5 * 60_000))
+  try {
+    await expect(signin('Ana', asked, late)).rejects.toThrow(ranOut)
+  } finally {
+    setSystemTime()
+  }
+  const made = `0x${'11'.repeat(32)}` as const
+  for (const invented of [made, undefined])
+    await expect(signin('Ana', invented, parts(ana, signInHash(made)))).rejects.toThrow(ranOut)
+  // None of the refusals made a token, and none of them named a pot.
+  expect(tokenless()).toEqual([{ token: null }])
+
+  // Ana's passkey answers once, and that one answer carries everything a new device needs:
+  // the key, her name, and each pot she is in with its token. The pot she left is not there.
+  asked = await anyChallenge(call)
+  const answer = parts(ana, signInHash(asked))
+  const signedIn = await signin('Ana', asked, answer)
+  const tokenIn = (potId: string) =>
+    db.get<{ token: string }>(
+      'SELECT token FROM members WHERE pot_id = ? AND address = ?',
+      potId,
+      ana.address,
+    )!.token
+  expect(signedIn).toEqual({
+    address: ana.address,
+    publicKey: ana.member.publicKey,
+    name: 'Ana',
+    pots: [
+      { id: first.id, name: 'Rent', token: tokenIn(first.id) },
+      { id: second.id, name: 'Trip', token: tokenIn(second.id) },
+    ],
+  })
+  for (const { token } of signedIn.pots) expect(token).toMatch(/^[2-9a-z]{24,}$/)
+  // The same answer is nothing the second time.
+  await expect(signin('Ana', asked, answer)).rejects.toThrow(ranOut)
+  // The token is the member's token: it acts in its pot, and a proof by address gives the same.
+  const repaint = (memberToken: string) =>
+    call(`/pots/${first.id}/color`, { color: 'sky', by: ana.address, memberToken })
+  await expect(repaint(signedIn.pots[1]!.token)).rejects.toMatchObject({ code: 'token' })
+  expect((await repaint(signedIn.pots[0]!.token)).color).toBe('sky')
+  expect(await prove(ana, call)).toEqual({
+    [first.id]: signedIn.pots[0]!.token,
+    [second.id]: signedIn.pots[1]!.token,
+  })
+
+  // A challenge that was made for one address is for that key only, here too.
+  asked = await challenge(bruno, call)
+  await expect(signin('Ana', asked, parts(ana, signInHash(asked)))).rejects.toThrow(notTheirs)
+  asked = await challenge(ana, call)
+  expect((await signin('Ana', asked, parts(ana, signInHash(asked)))).pots).toEqual(signedIn.pots)
+
+  // A challenge for no address is bound when it is used: at `/tokens` the signature must be
+  // the one of the address that the request names.
+  const tokens = async (who: Person, signer: Person) => {
+    const asked = await anyChallenge(call)
+    return call<{ tokens: Record<string, string> }>('/tokens', {
+      address: who.address,
+      challenge: asked,
+      signature: await signIn(signer, asked),
+    })
+  }
+  await expect(tokens(ana, bruno)).rejects.toThrow(notTheirs)
+  expect(Object.keys((await tokens(ana, ana)).tokens).sort()).toEqual([first.id, second.id].sort())
+
+  // A request to join can name any credential id. Mallory joins under her own key with
+  // Ana's id. Her answer signs her in to her own row only, and Ana's answer is as before.
+  await join(first.id, mallory, call, { ...mallory.member, credentialId: 'Ana' })
+  asked = await anyChallenge(call)
+  const hers = await signin('Ana', asked, parts(mallory, signInHash(asked)))
+  expect(hers).toMatchObject({ address: mallory.address, name: 'Mallory' })
+  expect(hers.pots.map((p) => p.id)).toEqual([first.id])
+  expect(shown(hers, { ...ana, tokens: await prove(ana, call) })).toEqual([])
+  asked = await anyChallenge(call)
+  expect(await signin('Ana', asked, parts(ana, signInHash(asked)))).toEqual(signedIn)
+}, 60_000)
+
+test('the holder of a key takes back a place that someone else took', async () => {
+  const { db, call } = server()
+  const [ana, vera, wim, dana, mallory] = ['Ana', 'Vera', 'Wim', 'Dana', 'Mallory'].map(person) as [
+    Person,
+    Person,
+    Person,
+    Person,
+    Person,
+  ]
+  const { id, creatorToken } = await open(ana, { name: 'Rent' }, call)
+  const rowOf = (who: Person) =>
+    db.get<Record<string, unknown>>(
+      'SELECT name, credential_id, public_key, kind, status, weight, token FROM members WHERE pot_id = ? AND address = ?',
+      id,
+      who.address,
+    )
+  const post = (member: object, proof: object = {}) =>
+    call<Pot & { memberToken?: string }>(`/pots/${id}/members`, { ...member, ...proof })
+
+  // Mallory has the link, and Vera's address and public key from a pot that Vera signed in.
+  // She takes a place in the lobby under Vera's key, with a name and a credential id of
+  // her choice.
+  const squat = (victim: Person) => ({
+    ...victim.member,
+    name: `Not ${victim.member.name}`,
+    credentialId: 'mallory',
+    kind: 'passkey',
+  })
+  await post(squat(vera))
+  db.run('UPDATE members SET weight = 3 WHERE pot_id = ? AND address = ?', id, vera.address)
+  const taken = {
+    name: 'Not Vera',
+    credential_id: 'mallory',
+    public_key: vera.member.publicKey,
+    kind: 'passkey',
+    status: 'active',
+    weight: 3,
+    token: null,
+  }
+  expect(rowOf(vera)).toEqual(taken)
+
+  // Vera's own request to join, with no proof, gets the old answer, with a code that tells
+  // her device what to do. It changes nothing.
+  await expect(post(vera.member)).rejects.toMatchObject({
+    status: 409,
+    code: 'taken',
+    message: 'This key is already in the pot.',
+  })
+  // A proof for another address does not take Vera's place: not Mallory's signature of the
+  // challenge, and not a challenge that was made for Mallory's address.
+  let asked = await anyChallenge(call)
+  await expect(
+    post(vera.member, { challenge: asked, signature: await signIn(mallory, asked) }),
+  ).rejects.toMatchObject({ status: 403, message: 'This is not the signature of this key.' })
+  asked = await challenge(mallory, call)
+  await expect(
+    post(vera.member, { challenge: asked, signature: await signIn(mallory, asked) }),
+  ).rejects.toMatchObject({ status: 403, message: 'This sign-in ran out. Try again.' })
+  // Half a proof is a wrong proof.
+  await expect(post(vera.member, { challenge: await anyChallenge(call) })).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(post(vera.member, { signature: '0x' })).rejects.toMatchObject({ status: 403 })
+  expect(rowOf(vera)).toEqual(taken)
+
+  // With the proof of her key, the place is hers: her name, her credential id, her kind of
+  // key. The status and the weight stay, and the answer has her token.
+  const proof = await proofOf(vera, call)
+  const mine = await post(vera.member, proof)
+  expect(mine.memberToken).toMatch(/^[2-9a-z]{24,}$/)
+  expect(rowOf(vera)).toEqual({
+    name: 'Vera',
+    credential_id: 'Vera',
+    public_key: vera.member.publicKey,
+    kind: 'local',
+    status: 'active',
+    weight: 3,
+    token: mine.memberToken!,
+  })
+  expect(mine.members.map((m) => m.name)).toEqual(['Ana', 'Vera'])
+  // The token is a member's token, and the one that a sign-in gives.
+  vera.tokens[id] = mine.memberToken!
+  expect((await call(`/pots/${id}/color`, { color: 'sky', ...as(vera, id) })).color).toBe('sky')
+  expect(await prove(vera, call)).toEqual({ [id]: mine.memberToken! })
+  // The proof worked once. After that Mallory cannot take the place again: with no proof
+  // nothing changes, and the proof that Vera sent is used up.
+  await expect(post(squat(vera))).rejects.toMatchObject({ status: 409, code: 'taken' })
+  await expect(post(squat(vera), proof)).rejects.toMatchObject({ status: 403 })
+  expect(rowOf(vera)).toMatchObject({ name: 'Vera', credential_id: 'Vera' })
+
+  // A key that proves itself as it joins has its token at once, and so has one that opens a
+  // pot. A wrong proof joins nobody and opens nothing.
+  const joined = await post(dana.member, await proofOf(dana, call))
+  expect(joined.memberToken).toBe(rowOf(dana)!.token as string)
+  expect(joined.members.map((m) => m.name)).toEqual(['Ana', 'Vera', 'Dana'])
+  await expect(post(wim.member, await proofOf(mallory, call))).rejects.toMatchObject({
+    status: 403,
+  })
+  expect(rowOf(wim)).toBeNull()
+  const opened = await call<{ id: string; creatorToken: string; memberToken: string }>('/pots', {
+    name: 'Trip',
+    member: dana.member,
+    ...(await proofOf(dana, call)),
+  })
+  expect(Object.keys(opened).sort()).toEqual(['creatorToken', 'id', 'memberToken'])
+  expect(
+    (await call(`/pots/${opened.id}/color`, { color: 'rose', by: dana.address, ...opened })).color,
+  ).toBe('rose')
+  await expect(
+    call('/pots', { name: 'Orphan', member: wim.member, ...(await proofOf(mallory, call)) }),
+  ).rejects.toMatchObject({ status: 403 })
+  expect(db.all('SELECT name FROM pots ORDER BY name')).toEqual([
+    { name: 'Rent' },
+    { name: 'Trip' },
+  ])
+
+  // The pot is open now. Mallory asks to join under Wim's key. Wim's proof takes the place,
+  // and it is still one that waits for the members.
+  await call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+  await post(squat(wim))
+  const his = await post(wim.member, await proofOf(wim, call))
+  expect(rowOf(wim)).toMatchObject({ name: 'Wim', credential_id: 'Wim', status: 'pending' })
+  expect(his.members.find((m) => m.name === 'Wim')).toMatchObject({ status: 'pending' })
+  // No view of the pot shows a token.
+  const everyone = [vera, { ...dana, tokens: { [id]: joined.memberToken! } }]
+  expect(shown(await call(`/pots/${id}`), ...everyone)).toEqual([])
+}, 60_000)
+
+test('a lobby keeps out a key that is not real, and its creator takes people out', async () => {
+  const { db, call } = server()
+  const [ana, bruno, carla] = ['Ana', 'Bruno', 'Carla'].map(person) as [Person, Person, Person]
+  const { id, creatorToken } = await open(ana, { name: 'Rent' }, call)
+  const names = async () => (await call(`/pots/${id}`)).members.map((m) => m.name)
+  const pots = () => db.all('SELECT name FROM pots')
+  const refused = (member: object, message: string) =>
+    Promise.all([
+      expect(call('/pots', { name: 'Orphan', member })).rejects.toMatchObject({
+        status: 400,
+        message,
+      }),
+      expect(call(`/pots/${id}/members`, member)).rejects.toMatchObject({ status: 400, message }),
+    ])
+
+  // The address of a key comes from its public key. Bruno's address with another public
+  // key, or with text that is none, is not a key.
+  const notTheKey = 'The public key is not the key of this address.'
+  for (const publicKey of [carla.member.publicKey, `0x${'00'.repeat(64)}`, '0x1234', 'hello'])
+    await refused({ ...bruno.member, publicKey }, notTheKey)
+  await refused({ ...bruno.member, address: carla.address }, notTheKey)
+  // No key has the zero address.
+  await refused({ ...bruno.member, address: zeroAddress }, 'The key address is not valid.')
+
+  // A name has something to read. Zero-width and bidi-control characters draw nothing.
+  const unseen = [
+    '\u200B',
+    '\u200B\u200D\uFEFF',
+    '\u202E\u202C',
+    ' \u2060\u00AD ',
+    '\u3164',
+    '\u061C\u2066\u2069',
+  ]
+  for (const name of unseen) {
+    await refused({ ...bruno.member, name }, 'Give a name that can be seen.')
+    await expect(call('/pots', { name, member: bruno.member })).rejects.toMatchObject({
+      status: 400,
+      message: 'Give a name that can be seen.',
+    })
+  }
+  expect(await names()).toEqual(['Ana'])
+  expect(pots()).toEqual([{ name: 'Rent' }])
+  // A name that has such a character beside ones that show is a name.
+  for (const [who, name] of [
+    [bruno, 'Bru\u200Bno'],
+    [carla, '\u{1F469}\u200D\u{1F467}'],
+  ] as const)
+    await join(id, who, call, { ...who.member, name })
+  expect(await names()).toEqual(['Ana', 'Bru\u200Bno', '\u{1F469}\u200D\u{1F467}'])
+
+  // The creator takes someone out of the lobby, and nobody else does.
+  const remove = (member: unknown, proof: object = { creatorToken }) =>
+    call(`/pots/${id}/members/remove`, { member, ...proof })
+  await prove(bruno, call)
+  for (const token of [undefined, 'wrong', bruno.tokens[id], [creatorToken]])
+    await expect(remove(carla.address, { creatorToken: token })).rejects.toMatchObject({
+      status: 403,
+      message: 'Only the person who opened the lobby can take someone out.',
+    })
+  for (const nobody of [person('Nobody').address, undefined, 'garbage', 5])
+    await expect(remove(nobody)).rejects.toMatchObject({
+      status: 404,
+      message: 'This key is not a member.',
+    })
+  expect(await names()).toHaveLength(3)
+  // The address can come in any case. The person can join again later.
+  expect((await remove(carla.address.toLowerCase())).members.map((m) => m.name)).toEqual([
+    'Ana',
+    'Bru\u200Bno',
+  ])
+  await remove(bruno.address)
+  expect(db.all('SELECT name FROM members WHERE pot_id = ?', id)).toEqual([{ name: 'Ana' }])
+  // The token of the person who left is no member's token.
+  await expect(call(`/pots/${id}/color`, { color: 'sky', ...as(bruno, id) })).rejects.toMatchObject(
+    { status: 403 },
+  )
+  // A pot keeps its last member.
+  await expect(remove(ana.address)).rejects.toMatchObject({
+    status: 409,
+    message: 'A pot needs one member. Delete the pot instead.',
+  })
+
+  // Once the pot has started, a member leaves by a request that the members approve.
+  await join(id, bruno, call)
+  await call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+  await expect(remove(bruno.address)).rejects.toMatchObject({
+    status: 409,
+    message: 'The pot has started. Its members now approve who leaves.',
+  })
+  expect(await names()).toEqual(['Ana', 'Bruno'])
+}, 60_000)
+
+test('a pot recovers when it is looked at, and a failure is said in plain words', async () => {
+  const [ana, bruno] = ['Ana', 'Bruno'].map(person) as [Person, Person]
+  // What the node says when a submission fails, or null when it takes the transaction.
+  let says: string | null = null
+  const sent: string[] = []
+  const submit = (async (_address, _config, wire) => {
+    sent.push(wire)
+    if (says) throw new Error(says)
+    return { hash: `0x${'ab'.repeat(32)}`, ok: true }
+  }) as typeof chain.submit
+  const first = server({ submit, retryMs: 60_000 })
+  const { db } = first
+  const { id, creatorToken } = await open(ana, { name: 'Rent' }, first.call)
+  await first.call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+  let stored = 1
+  /** Stores an open request with the approval it needs, as a server that stopped left it. */
+  const approved = (proposalId: string) => {
+    db.run(
+      "INSERT INTO proposals (id, pot_id, kind, detail, wire, status, by, created_at) VALUES (?, ?, 'pay', ?, ?, 'open', ?, ?)",
+      proposalId,
+      id,
+      JSON.stringify({ to: bruno.address, amount: '1', memo: '' }),
+      proposalId,
+      ana.address,
+      ++stored,
+    )
+    db.run(
+      'INSERT INTO approvals (proposal_id, address, signature) VALUES (?, ?, ?)',
+      proposalId,
+      ana.address,
+      '0xsigned',
+    )
+  }
+  /** Looks at the pot until a request is as expected, and returns it. */
+  const seen = async (via: typeof call, proposalId: string, expected: object) => {
+    for (let i = 0; ; i++) {
+      const proposal = (await via(`/pots/${id}`)).proposals.find((p) => p.id === proposalId)!
+      try {
+        expect(proposal).toMatchObject(expected)
+        return proposal
+      } catch (error) {
+        if (i > 50) throw error
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
+  }
+  const waits = { status: 'open', error: 'Tempo did not answer. Trying again.' }
+
+  // The request has its approval, and this server has no record of a try: it never ran one.
+  // A look at the pot sends it. The node gives a bare status text, which is no answer.
+  approved('lost')
+  ask(db, id, 'unsigned', ana, bruno)
+  says = 'Bad Gateway'
+  await seen(first.call, 'lost', waits)
+  expect(sent).toEqual(['lost'])
+  // The next looks are too soon for another try.
+  for (let i = 0; i < 3; i++) await first.call(`/pots/${id}`)
+  expect(sent).toEqual(['lost'])
+
+  // The server restarts: a new one runs over the same store, with no memory of the try.
+  // The node is up again, and one look at the pot lands the request.
+  says = null
+  const second = server({ submit, retryMs: 60_000 }, first.sqlite)
+  expect(await seen(second.call, 'lost', { status: 'sent', error: null })).toMatchObject({
+    txHash: `0x${'ab'.repeat(32)}`,
+    approvals: [ana.address],
+  })
+  // A request that still needs its approval is not sent, however often the pot is read.
+  expect((await second.call(`/pots/${id}`)).proposals.map((p) => [p.id, p.status])).toEqual([
+    ['lost', 'sent'],
+    ['unsigned', 'open'],
+  ])
+  expect(sent).toEqual(['lost', 'lost'])
+
+  // Each of these status texts means that the node did not answer. A server that has no
+  // record of the request tries it once, and the request stays open for the next try.
+  approved('status')
+  for (const text of ['Bad Gateway', 'Service Unavailable', 'Gateway Timeout']) {
+    says = text
+    const tries = sent.length
+    db.run("UPDATE proposals SET error = NULL WHERE id = 'status'")
+    await seen(server({ submit, retryMs: 60_000 }, first.sqlite).call, 'status', waits)
+    expect(sent.slice(tries)).toEqual(['status'])
+  }
+
+  // The node refuses a request in its own words. The members read a plain sentence, the
+  // view has none of the node's text, and the log has all of it.
+  const node = `execution reverted: account 0x${'cd'.repeat(20)} ${'x'.repeat(300)}`
+  const log = spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    approved('refused')
+    says = node
+    const fourth = server({ submit, retryMs: 60_000 }, first.sqlite)
+    await seen(fourth.call, 'refused', {
+      status: 'failed',
+      error: 'Tempo refused this request. Make it again.',
+    })
+    const view = JSON.stringify(await fourth.call(`/pots/${id}`))
+    expect(view).not.toContain('execution reverted')
+    expect(view).not.toContain('cdcdcd')
+    expect(log.mock.calls.some(([error]) => String(error).includes(node))).toBe(true)
+  } finally {
+    log.mockRestore()
+  }
+}, 60_000)
+
+test('a caller gets test money only so often, whatever the number of demo pots', async () => {
+  const funded: string[] = []
+  const { app, call } = server({
+    fund: async (address) => {
+      funded.push(address)
+      return true
+    },
+  })
+  const ana = person('Ana')
+  const demo = async () => {
+    const { id, creatorToken } = await open(ana, { name: 'Demo', demo: true }, call)
+    await call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+    return id
+  }
+  const pots = [await demo(), await demo(), await demo()]
+  const fund = (id: string, via = call) => via<Pot>(`/pots/${id}/fund`, {})
+
+  // One pot takes test money eight times in a minute.
+  for (let i = 0; i < 8; i++) await fund(pots[0]!)
+  await expect(fund(pots[0]!)).rejects.toMatchObject({
+    status: 429,
+    message: 'Too many requests. Try again in a minute.',
+  })
+  // A second demo pot is free to make, so one caller also has a count: twelve in an hour.
+  for (let i = 0; i < 4; i++) await fund(pots[1]!)
+  expect(funded).toHaveLength(12)
+  for (const id of [pots[1]!, pots[2]!])
+    await expect(fund(id)).rejects.toMatchObject({
+      status: 429,
+      message: 'Too many requests. Try again in 60 minutes.',
+    })
+  expect(funded).toHaveLength(12)
+  // Another caller has a count of their own.
+  const other = calls((request) => {
+    request.headers.set('cf-connecting-ip', '203.0.113.9')
+    return app.fetch(request)
+  })
+  await fund(pots[2]!, other)
+  expect(funded).toHaveLength(13)
+}, 60_000)
+
+test('the same change to a pot is asked for once', async () => {
+  const { db, call } = server()
+  const [ana, bruno, carla] = ['Ana', 'Bruno', 'Carla'].map(person) as [Person, Person, Person]
+  const { id, creatorToken } = await open(ana, { name: 'Rent' }, call)
+  await join(id, bruno, call)
+  await prove(ana, call)
+  await call(`/pots/${id}/seal`, { threshold: 2, creatorToken })
+  await join(id, carla, call)
+  /** Stores an open request to change the pot, as one that a member made before. */
+  const change = (proposalId: string, owners: Person[], threshold: number) =>
+    db.run(
+      "INSERT INTO proposals (id, pot_id, kind, detail, wire, status, by, created_at) VALUES (?, ?, 'config', ?, '{}', 'open', ?, 1)",
+      proposalId,
+      id,
+      JSON.stringify({
+        // A store can hold an address in another case. It is the same owner.
+        owners: owners.map((o) => ({ owner: o.address.toLowerCase(), weight: 1 })),
+        threshold,
+        summary: 'A change',
+      }),
+      bruno.address,
+    )
+  const propose = (body: object) => call(`/pots/${id}/proposals`, { ...as(ana, id), ...body })
+  const same = { status: 409, message: 'The same request is already open.' }
+  const count = () => db.all("SELECT id FROM proposals WHERE status = 'open'").length
+
+  // Bruno asked for each of these already: a new threshold, to remove Bruno, to add Carla.
+  change('threshold', [ana, bruno], 1)
+  change('remove', [ana], 1)
+  change('add', [ana, bruno, carla], 2)
+  await expect(propose({ kind: 'threshold', threshold: 1 })).rejects.toMatchObject(same)
+  await expect(propose({ kind: 'remove', member: bruno.address })).rejects.toMatchObject(same)
+  await expect(propose({ kind: 'add', member: carla.address })).rejects.toMatchObject(same)
+  expect(count()).toBe(3)
+
+  // Another member, or a request that closed, is another request, and Tempo prepares it.
+  // Asked for once more while it is open, it is refused in its turn.
+  const removal = { kind: 'remove', member: ana.address }
+  expect((await propose(removal)).proposals[0]).toMatchObject({
+    status: 'open',
+    detail: { summary: 'Remove Ana' },
+  })
+  await expect(propose(removal)).rejects.toMatchObject(same)
+  db.run("UPDATE proposals SET status = 'void' WHERE id = 'threshold'")
+  await propose({ kind: 'threshold', threshold: 1 })
+  await expect(propose({ kind: 'threshold', threshold: 1 })).rejects.toMatchObject(same)
+  expect(count()).toBe(4)
+  // Two requests to pay the same person the same amount are two payments.
+  // The second one gets to Tempo, which turns it down only because the pot is empty.
+  ask(db, id, 'paid-before', bruno, bruno)
+  await expect(propose({ kind: 'pay', to: bruno.address, amount: '1' })).rejects.toThrow(
+    'Tempo could not prepare this.',
+  )
+}, 60_000)
+
+test('the limiter forgets the windows that have passed', () => {
+  const limit = limiter(4)
+  try {
+    // Four callers fill the map. One of them has a long window.
+    for (const key of ['a', 'b', 'c']) limit(key, 1, 1000)
+    limit('slow', 1, 3_600_000)
+    expect(limit.size()).toBe(4)
+    expect(() => limit('a', 1, 1000)).toThrow('Too many requests.')
+    // While every window is live, a new caller is one more entry.
+    limit('d', 1, 1000)
+    expect(limit.size()).toBe(5)
+    // Later, the next new caller clears out the windows that have passed. The live one stays
+    // and still counts.
+    setSystemTime(new Date(Date.now() + 2000))
+    limit('e', 1, 1000)
+    expect(limit.size()).toBe(2)
+    expect(() => limit('slow', 1, 3_600_000)).toThrow('Too many requests. Try again in 60 minutes.')
+    // A caller whose window passed starts again.
+    limit('a', 1, 1000)
+    expect(limit.size()).toBe(3)
+  } finally {
+    setSystemTime()
+  }
+})
+
+test('an address that is no route gets a refusal, not the page', async () => {
+  for (const via of [call, server().call])
+    for (const path of ['/nothing', '/credentials/x', '/pots'])
+      await expect(via(path)).rejects.toMatchObject({ status: 404, message: 'No such route.' })
+  await expect(call('/nothing/at/all', {})).rejects.toMatchObject({ status: 404 })
+})
 
 test('a transaction lands and its record is kept when the answer of Tempo is lost', async () => {
   // Tempo's node sometimes takes a transaction and then answers with an error page.

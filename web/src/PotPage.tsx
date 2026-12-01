@@ -8,13 +8,14 @@ import type { ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../share
 import { api, dollars, explorer, forget, known, remember, short, usd } from './api'
 import {
   act,
-  asMember,
   createLocal,
   createPasskey,
   dropFriends,
   held,
+  join as joinPot,
   type Key as HeldKey,
   passkeysWork,
+  ready,
   self,
   sign,
 } from './keys'
@@ -67,6 +68,9 @@ export function PotPage({ id, go, say }: Shell & { id: string }) {
           if (!live.current) return
           setPot(next)
           remember({ id: next.id, name: next.name, color: next.color })
+          // A key with no token here proves itself at its next request. Its challenge is
+          // fetched now, so that press goes straight to the passkey prompt.
+          ready(next)
         })
         .catch((error: { status?: number }) => {
           if (!live.current) return
@@ -304,7 +308,9 @@ function Lobby({ pot, busy, run, say, go }: Props) {
   const mine = held(pot)
   const me = mine[0]
   const creatorToken = known().find((p) => p.id === pot.id)?.creatorToken
-  const joined = mine.length > 0
+  // A place that someone else took under this browser's key is not a place yet: the person
+  // joins, and the proof of the key takes it back.
+  const joined = mine.some((k) => k.named)
   const [weights, setWeights] = useState<Record<string, number>>({})
   const [chosen, setChosen] = useState<number | null>(null)
   const [joining, setJoining] = useState(false)
@@ -328,12 +334,23 @@ function Lobby({ pot, busy, run, say, go }: Props) {
 
   const join = (key: HeldKey) => {
     setJoining(false)
-    run('Joining…', () => api(`/pots/${pot.id}/members`, asMember(key)))
+    run('Joining…', () => joinPot(pot, key))
   }
 
+  // The server refuses a weight for a key that is not in the lobby, such as one for a
+  // person who was taken out after the creator set it.
   const seal = () =>
     run('Starting the pot…', () =>
-      api(`/pots/${pot.id}/seal`, { threshold, weights, creatorToken }),
+      api(`/pots/${pot.id}/seal`, {
+        threshold,
+        weights: Object.fromEntries(pot.members.map((m) => [m.address, weights[m.address] ?? 1])),
+        creatorToken,
+      }),
+    )
+
+  const remove = (member: Member) =>
+    run(`Taking ${member.name} out…`, () =>
+      api(`/pots/${pot.id}/members/remove`, { member: member.address, creatorToken }),
     )
 
   const paint = (color: Glaze) =>
@@ -372,18 +389,13 @@ function Lobby({ pot, busy, run, say, go }: Props) {
           <div className="crew">
             {pot.members.map((m) => {
               const weight = weights[m.address] ?? 1
-              return (
+              const own = mine.some((k) => same(k.address, m.address))
+              const face = (
                 <Face
                   key={m.address}
                   name={m.name}
                   on
-                  tag={
-                    weight > 1
-                      ? `×${weight}`
-                      : mine.some((k) => same(k.address, m.address))
-                        ? 'you'
-                        : undefined
-                  }
+                  tag={weight > 1 ? `×${weight}` : own ? 'you' : undefined}
                   hint={creatorToken ? 'Tap to make this approval count more' : undefined}
                   onClick={
                     creatorToken
@@ -391,6 +403,23 @@ function Lobby({ pot, busy, run, say, go }: Props) {
                       : undefined
                   }
                 />
+              )
+              // The creator can take anyone else out before the pot starts: a person who
+              // joined by mistake, or a place that someone took under a friend's key.
+              return creatorToken && !own ? (
+                <span key={m.address} className="face-with-chip">
+                  {face}
+                  <button
+                    className="chip chip-small"
+                    disabled={Boolean(busy)}
+                    title={`Take ${m.name} out of the pot`}
+                    onClick={() => remove(m)}
+                  >
+                    remove
+                  </button>
+                </span>
+              ) : (
+                face
               )
             })}
           </div>
@@ -674,7 +703,7 @@ function Open({ pot, busy, run, say, go }: Props) {
 
   const ask = (key: HeldKey) => {
     setSheet(null)
-    run('Asking to join…', () => api(`/pots/${pot.id}/members`, asMember(key)))
+    run('Asking to join…', () => joinPot(pot, key))
   }
 
   const paint = (color: Glaze) =>
@@ -695,10 +724,17 @@ function Open({ pot, busy, run, say, go }: Props) {
     Boolean(p?.approvals.some((a) => same(a, address)))
   const myTurn = Boolean(focus && me && me.status === 'active' && !approved(focus, me.address))
 
-  // A knock on the 3D pot is this member's approval of the first request.
+  // Two knocks on the 3D pot are this member's approval of the first request. One knock
+  // only says so: a browser key signs with no prompt, so a stray press on the pot must not
+  // be enough to pay. A passkey has the same rule.
   const knock = useRef<() => void>(() => {})
+  const armed = useRef<{ id: string; until: number } | null>(null)
   knock.current = () => {
-    if (focus && me && myTurn && !busy) approve(focus, me)
+    if (!focus || !me || !myTurn || busy) return
+    const second = armed.current?.id === focus.id && Date.now() < armed.current.until
+    armed.current = second ? null : { id: focus.id, until: Date.now() + 4000 }
+    if (second) approve(focus, me)
+    else say(`Knock again to approve: ${title(focus)}`)
   }
   useEffect(() => {
     setKnock(myTurn ? () => knock.current() : null)
@@ -844,7 +880,7 @@ function Open({ pot, busy, run, say, go }: Props) {
             </p>
           ) : null}
         </>
-      ) : mine.length ? (
+      ) : mine.some((k) => k.named) ? (
         <p className="note">You asked to join. The members have to let you in.</p>
       ) : (
         <Button tone="go" disabled={Boolean(busy)} onClick={() => setSheet('join')}>

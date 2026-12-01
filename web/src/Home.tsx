@@ -6,14 +6,16 @@ import type { Glaze } from '../../shared/money'
 import { api, known, remember } from './api'
 import {
   act,
-  asMember,
   createLocal,
   createPasskey,
   drop,
-  findPasskey,
+  join,
   type Key,
+  openPot,
   passkeysWork,
   self,
+  signIn,
+  warm,
 } from './keys'
 import type { Shell } from './main'
 import { withDirector } from './Scene'
@@ -79,11 +81,10 @@ export function Home({ go, say }: Shell) {
     run('Opening…', async () => {
       const key = await myKey('Me')
       const title = pot.trim() || 'Our pot'
-      const created = await api<{ id: string; creatorToken: string }>('/pots', {
+      const created = await openPot(key, {
         name: title,
         color,
         chat: chatTitle ? chat : undefined,
-        member: asMember(key),
       })
       remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
       go(`/p/${created.id}`)
@@ -106,14 +107,9 @@ export function Home({ go, say }: Shell) {
       let created: { id: string; creatorToken: string } | undefined
       try {
         const key = self() ?? local(person?.trim().slice(0, 24) || 'You', true)
-        created = await api<{ id: string; creatorToken: string }>('/pots', {
-          name: title,
-          demo: true,
-          color,
-          member: asMember(key),
-        })
+        created = await openPot(key, { name: title, demo: true, color })
         for (const name of ['Bea', 'Caio'])
-          await api(`/pots/${created.id}/members`, asMember(local(name, false)))
+          await join({ id: created.id, members: [] }, local(name, false))
         await api(`/pots/${created.id}/seal`, { threshold: 2, creatorToken: created.creatorToken })
         await api(`/pots/${created.id}/fund`, {}).catch(() => {})
         remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
@@ -129,12 +125,21 @@ export function Home({ go, say }: Shell) {
       }
     })
 
-  const signIn = () =>
+  // The Sign in button goes straight to the passkey prompt, so its challenge is fetched
+  // before the press, and again when it gets old.
+  useEffect(() => {
+    if (!passkeysWork()) return
+    warm()
+    const timer = setInterval(() => document.hidden || warm(), 5000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const findPots = () =>
     run('Looking for your passkey…', async () => {
-      const { pots } = await findPasskey()
+      // The server answers only with pots that the passkey is in, so there is at least one.
+      const { pots } = await signIn()
       for (const p of pots) remember(p)
-      if (pots[0]) go(`/p/${pots[0].id}`)
-      else say('This passkey is in no pot yet. Open one, or ask a friend for a link.')
+      go(`/p/${pots[0]!.id}`)
     })
 
   const wantsDemo = new URLSearchParams(location.search).has('demo')
@@ -170,7 +175,7 @@ export function Home({ go, say }: Shell) {
           <Button
             title="Find your pots with the passkey you joined them with"
             disabled={Boolean(busy)}
-            onClick={signIn}
+            onClick={findPots}
           >
             {busy ?? 'Sign in'}
           </Button>

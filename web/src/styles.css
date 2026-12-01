@@ -1112,6 +1112,19 @@ a.chip {
   text-decoration: none;
 }
 
+/* A chip under a member's face in the lobby. One of the usual size is twice as wide as
+   the face above it. */
+.chip-small {
+  padding: 4px 7px;
+  font-size: 9px;
+}
+
+.face-with-chip {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+
 .chip:hover:not(:disabled) {
   border-color: var(--ink);
 }

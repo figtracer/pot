@@ -338,4 +338,17 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   })
   pot = await call(`/pots/${id}/chat`, { chat: link, by: ana.address, memberToken: tokens[id] })
   expect(pot.chat).toBe('Other chat')
+
+  // The bot keeps the last lines that each chat said to it. When the pot is deleted, the
+  // lines of its chat go with it, and the lines of the chat it left stay.
+  await say('/ask is a boat a good idea', 'Mallory', { id: -1002, title: 'Other chat' })
+  const logged = () =>
+    (db.all('SELECT DISTINCT chat_id FROM chat_log ORDER BY chat_id') as { chat_id: string }[]).map(
+      (line) => line.chat_id,
+    )
+  expect(logged()).toEqual(['-1001', '-1002'])
+  await call(`/pots/${id}/delete`, { creatorToken })
+  expect(last().html).toBe('“Lisbon trip” was deleted.')
+  expect(logged()).toEqual(['-1001'])
+  expect(db.all('SELECT chat_id FROM chats')).toEqual([])
 }, 120_000)

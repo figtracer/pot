@@ -7,7 +7,9 @@
 // the real pot from the demo pot, then pays RUNS times from the real pot. The
 // first of those payments proves the passkey to the server for its token: to
 // open a pot gives none. Two more payments follow, each after the browser
-// loses that token, so the page must prove the passkey again.
+// loses that token, so the page must prove the passkey again. Last, the
+// browser forgets its keys and its pots, as a new device has none, and the
+// Sign in button brings the real pot back with one passkey prompt.
 
 const runs = Number(process.env.RUNS ?? 8)
 
@@ -104,8 +106,10 @@ const payment = (i: number) => [
   { js: 'window.__p = window.__qa.posts.length; undefined' },
   { click: button('Ask the group') },
   { until: `!document.querySelector('.sheet') && ${request}`, timeout: 60000 },
-  // How the request to pay got its token: a challenge and a proof when the passkey had none
-  // or the server refused the one it had, and nothing when it had the right one.
+  // How the request to pay got its token: a proof when the passkey had none or the server
+  // refused the one it had, and nothing when it had the right one. The page fetches the
+  // challenge of a passkey with no token before the press, so only a refused token shows a
+  // challenge here.
   {
     js: `(() => {
       const answers = (end) => window.__qa.posts.slice(window.__p).filter((p) => p.url.endsWith(end)).map((p) => p.status + (p.json?.code ? ' code=' + p.json.code : '')).join(', ') || 'none'
@@ -273,4 +277,70 @@ export const steps = [
     'passkey with a wrong token',
     "key.tokens = { ...key.tokens, [window.__real]: 'not-the-token' }",
   ),
+
+  // h. A new device: the browser has no key and no pot, and the authenticator still holds
+  // the passkey. Sign in asks for it once, and the answer brings the pot and its token.
+  {
+    js: `(() => {
+      const key = JSON.parse(localStorage.getItem('pot:keys')).find((k) => k.kind === 'passkey')
+      localStorage.setItem('qa:real', window.__real)
+      localStorage.setItem('qa:bea', window.__bea)
+      localStorage.setItem('qa:passkey', key.address)
+      localStorage.setItem('qa:credential', key.credentialId)
+      localStorage.removeItem('pot:keys')
+      localStorage.removeItem('pot:pots')
+      location.assign('/')
+      return 'the browser forgot its keys and its pots'
+    })()`,
+    say: 'sign in with no keys',
+  },
+  {
+    until: `!window.__qa && ${button('Sign in')} && !document.querySelector('.tabpot:not(.tabpot-new)')`,
+    timeout: 30000,
+  },
+  { js: install },
+  // The page fetches the challenge of the sign-in by itself, before any press.
+  {
+    until: "performance.getEntriesByType('resource').some((r) => r.name.endsWith('/api/challenge') && r.responseEnd > 0)",
+    timeout: 10000,
+  },
+  { wait: 500 },
+  {
+    js: `(() => {
+      window.__real = localStorage.getItem('qa:real')
+      window.__bea = localStorage.getItem('qa:bea')
+      window.__p = window.__qa.posts.length
+      return 'before the press: keys=' + localStorage.getItem('pot:keys') + ' pots=' + localStorage.getItem('pot:pots') + ' tabs=' + document.querySelectorAll('.tabpot:not(.tabpot-new)').length + ' challenges fetched by the page=' + performance.getEntriesByType('resource').filter((r) => r.name.endsWith('/api/challenge')).length
+    })()`,
+  },
+  { click: button('Sign in') },
+  {
+    until: "location.pathname === '/p/' + window.__real && document.querySelector('.title')?.textContent === 'Passkey QA'",
+    timeout: 60000,
+  },
+  {
+    js: `(() => {
+      const posts = window.__qa.posts.slice(window.__p)
+      const answer = posts.find((p) => p.url.endsWith('/api/signin'))
+      const keys = JSON.parse(localStorage.getItem('pot:keys') ?? '[]')
+      const key = keys.find((k) => k.kind === 'passkey')
+      return [
+        'sign-in: posts after the press=' + posts.map((p) => p.url.replace(/^.*\\/api/, '/api') + ' ' + p.status).join(', '),
+        'navigator.credentials.get calls=' + window.__qa.sigs.length,
+        'answer keys=' + Object.keys(answer?.json ?? {}).sort().join(','),
+        'pots in the answer=' + JSON.stringify((answer?.json?.pots ?? []).map((p) => [p.name, p.id === window.__real, typeof p.token])),
+        'tabs=' + [...document.querySelectorAll('.tabpot:not(.tabpot-new)')].map((b) => b.textContent.trim()).join(','),
+        'keys here=' + keys.length,
+        'same passkey=' + (key?.address === localStorage.getItem('qa:passkey') && key?.credentialId === localStorage.getItem('qa:credential')),
+        'token for the real pot=' + Boolean(key?.tokens?.[window.__real]),
+      ].join(' | ')
+    })()`,
+  },
+  {
+    until: `/[1-9]/.test(document.querySelector('.balance')?.textContent ?? '') && !document.querySelector('.pair .button').disabled`,
+    timeout: 60000,
+  },
+  // The token from the sign-in serves the next request: no proof, and one prompt to approve.
+  ...payment(runs + 3),
+  { js: "'after the sign-in: navigator.credentials.get calls=' + window.__qa.sigs.length + ' (one to sign in, one to approve)'" },
 ]

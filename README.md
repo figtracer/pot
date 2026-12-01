@@ -70,7 +70,8 @@ bun run dev
 
 Open <http://localhost:5173/?demo>. It builds a demo pot with two friends whose
 keys are in your browser, and gives it $800 of test dollars. Press **Pay**, pick
-an amount, a currency and a friend, then press **Approve**, or knock on the pot.
+an amount, a currency and a friend, then press **Approve**, or knock on the pot
+twice.
 
 To host it, pick one:
 
@@ -173,11 +174,13 @@ a payment. A new person asks to join from the invite link.
 
 What needs no approval needs a member's token: to ask, to cancel, to repaint,
 to turn down a request to join and to put the pot in a chat. A token is given
-only against a signature of the member's key. To open a pot or to join one
-gives no token: the device signs in at the key's first such request. It signs a
-hash that it makes itself from the server's challenge, so the server cannot
-pass a transaction as a sign-in. The server makes the tokens and stores them,
-so they keep outsiders out and do not bind the server.
+only against a signature of the member's key. A browser key sends that
+signature when it opens a pot or joins one. A passkey does not, so that a join
+has one prompt: its device signs in at the key's first such request. The key
+signs a hash that the device makes itself from the server's challenge, so the
+server cannot pass a transaction as a sign-in. The server makes the tokens and
+stores them, so they keep outsiders out and do not bind the server. Nothing
+lists the pots of a key without that signature.
 
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See
