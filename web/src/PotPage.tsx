@@ -7,6 +7,7 @@ import { currencies, currencyOf, type Glaze } from '../../shared/money'
 import type { ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
 import { api, dollars, explorer, forget, known, remember, short, usd } from './api'
 import {
+  act,
   asMember,
   createLocal,
   createPasskey,
@@ -336,7 +337,7 @@ function Lobby({ pot, busy, run, say, go }: Props) {
     )
 
   const paint = (color: Glaze) =>
-    run('Repainting…', () => api(`/pots/${pot.id}/color`, { color, by: me!.address }))
+    run('Repainting…', () => act(pot.id, me!, `/pots/${pot.id}/color`, { color }))
 
   return (
     <Page onHome={() => go('/')} color={pot.color}>
@@ -609,7 +610,7 @@ function Open({ pot, busy, run, say, go }: Props) {
 
   const propose = (body: Record<string, unknown>) =>
     run('Asking the group…', async () => {
-      const next = await api(`/pots/${pot.id}/proposals`, { ...body, by: proposer!.address })
+      const next = await act(pot.id, proposer!, `/pots/${pot.id}/proposals`, body)
       setSheet(null)
       return next
     })
@@ -617,13 +618,12 @@ function Open({ pot, busy, run, say, go }: Props) {
   // The form empties only when the request was made. A refusal keeps what was typed.
   const pay = () =>
     run('Asking the group…', async () => {
-      const next = await api(`/pots/${pot.id}/proposals`, {
+      const next = await act(pot.id, proposer!, `/pots/${pot.id}/proposals`, {
         kind: 'pay',
         to,
         amount,
         memo,
         token: paying.token,
-        by: proposer!.address,
       })
       setSheet(null)
       setAmount('')
@@ -678,7 +678,7 @@ function Open({ pot, busy, run, say, go }: Props) {
   }
 
   const paint = (color: Glaze) =>
-    run('Repainting…', () => api(`/pots/${pot.id}/color`, { color, by: proposer!.address }))
+    run('Repainting…', () => act(pot.id, proposer!, `/pots/${pot.id}/color`, { color }))
 
   const title = (p: Proposal) => {
     if (p.kind !== 'pay') return (p.detail as ConfigDetail).summary
@@ -809,9 +809,7 @@ function Open({ pot, busy, run, say, go }: Props) {
                       className="quiet"
                       disabled={Boolean(busy)}
                       onClick={() =>
-                        run('Cancelling…', () =>
-                          api(`/proposals/${p.id}/cancel`, { by: proposer.address }),
-                        )
+                        run('Cancelling…', () => act(pot.id, proposer, `/proposals/${p.id}/cancel`))
                       }
                     >
                       cancel
@@ -1073,9 +1071,8 @@ function Open({ pot, busy, run, say, go }: Props) {
                         disabled={Boolean(busy)}
                         onClick={() =>
                           run('Turning down…', () =>
-                            api(`/pots/${pot.id}/members/reject`, {
+                            act(pot.id, proposer, `/pots/${pot.id}/members/reject`, {
                               member: m.address,
-                              by: proposer.address,
                             }),
                           )
                         }

@@ -6,8 +6,9 @@
 // three calls in `Db`: Bun's in `index.ts`, a Durable Object's in `worker.ts`.
 
 import { type Context, Hono, type Next } from 'hono'
-import { getAddress, isAddress, isAddressEqual } from 'viem'
+import { getAddress, isAddress, isAddressEqual, toHex } from 'viem'
 import { currencies, isGlaze } from '../shared/money'
+import { signInHash } from '../shared/signin'
 import type {
   Address,
   ConfigDetail,
@@ -41,7 +42,7 @@ export const schema = `
   CREATE TABLE IF NOT EXISTS members (
     pot_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, weight INTEGER NOT NULL,
     status TEXT NOT NULL, kind TEXT NOT NULL, credential_id TEXT NOT NULL,
-    public_key TEXT NOT NULL, joined_at INTEGER NOT NULL,
+    public_key TEXT NOT NULL, joined_at INTEGER NOT NULL, token TEXT,
     PRIMARY KEY (pot_id, address)
   );
   CREATE INDEX IF NOT EXISTS members_credential ON members (credential_id);
@@ -80,7 +81,14 @@ type PotRow = {
   threshold: number
   color: string | null
 }
-type MemberRow = Member & { pot_id: string; credential_id: string; public_key: string }
+type MemberRow = Member & {
+  pot_id: string
+  credential_id: string
+  public_key: string
+  // The member's secret, which no view carries. It is null until the member's key signs in:
+  // the server makes it then, and gives it only against a signature of the key.
+  token: string | null
+}
 type ProposalRow = {
   id: string
   pot_id: string
@@ -98,6 +106,8 @@ class Refusal extends Error {
   constructor(
     message: string,
     public status: 400 | 403 | 404 | 409 | 413 | 429 = 400,
+    /** What the web client can act on. `token` means: prove the key, then send this again. */
+    public code?: 'token',
   ) {
     super(message)
   }
@@ -133,6 +143,9 @@ const MAX_BODY = 64 * 1024
 /** How many people can wait to join an open pot at one time. The members clear the queue. */
 const MAX_PENDING = 8
 
+/** How long a sign-in challenge can be answered. A passkey prompt takes seconds. */
+const CHALLENGE_MS = 5 * 60_000
+
 /** What the routes share: the JSON object that a request carried. */
 type Env = { Variables: { body: Record<string, any> } }
 
@@ -151,14 +164,16 @@ export function createApi(
     retryMs?: number
   } = {},
 ) {
-  // Stores made before pots had a colour gain the column here. Nothing reads `kind` now, nor
-  // the `bounties` and `claims` tables that an old store can hold: pots once had bounties.
+  // Stores made before pots had a colour, or members a token, gain the column here. Nothing
+  // reads `kind` now, nor the `bounties` and `claims` tables that an old store can hold: pots
+  // once had bounties.
   for (const column of [
-    "color TEXT NOT NULL DEFAULT 'cream'",
-    "kind TEXT NOT NULL DEFAULT 'group'",
+    "pots ADD COLUMN color TEXT NOT NULL DEFAULT 'cream'",
+    "pots ADD COLUMN kind TEXT NOT NULL DEFAULT 'group'",
+    'members ADD COLUMN token TEXT',
   ]) {
     try {
-      db.run(`ALTER TABLE pots ADD COLUMN ${column}`)
+      db.run(`ALTER TABLE ${column}`)
     } catch {
       // The column is already there.
     }
@@ -174,6 +189,20 @@ export function createApi(
     db.all('SELECT * FROM members WHERE pot_id = ? ORDER BY joined_at, rowid', potId) as MemberRow[]
 
   const active = (potId: string) => memberRows(potId).filter((m) => m.status === 'active')
+
+  /**
+   * The member that a request acts as. `by` only names the member, and every address is
+   * public, so the request also carries the token that the server gave to that member's
+   * device. It is `memberToken` in the body: `token` is the currency of a request to pay.
+   */
+  function actor(potId: string, body: Record<string, any>, refusal: string) {
+    const member = active(potId).find((m) => same(m.address, body.by))
+    if (!member) throw new Refusal(refusal, 403)
+    // A member whose key has not signed in yet has no token, and then nothing matches.
+    if (!member.token || body.memberToken !== member.token)
+      throw new Refusal('Prove that this is you, then try again.', 403, 'token')
+    return member
+  }
 
   /** Checks Tempo's limits on a set of owners and a threshold. */
   function check(owners: Owner[], threshold: number) {
@@ -447,6 +476,7 @@ export function createApi(
     }
   }
 
+  // A new member has no token. A request to join proves no key, so it is given none.
   function addMember(potId: string, member: NewMember, status: Member['status']) {
     db.run(
       'INSERT INTO members (pot_id, address, name, weight, status, kind, credential_id, public_key, joined_at) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)',
@@ -476,7 +506,8 @@ export function createApi(
   const api = new Hono<Env>()
 
   api.onError((error, c) => {
-    if (error instanceof Refusal) return c.json({ error: error.message }, error.status)
+    if (error instanceof Refusal)
+      return c.json({ error: error.message, code: error.code }, error.status)
     // The log keeps the cause. The caller gets none of it: an error from Tempo's node can
     // carry a whole page and the address of this server.
     console.error(error)
@@ -505,6 +536,8 @@ export function createApi(
   }
   api.use('/pots/*', readBody)
   api.use('/proposals/*', readBody)
+  api.use('/challenge', readBody)
+  api.use('/tokens', readBody)
 
   // Opens a lobby. The pot has no address until the lobby closes.
   api.post('/pots', async (c) => {
@@ -542,8 +575,7 @@ export function createApi(
     const row = potRow(c.req.param('id'))
     const body = c.get('body')
     if (!isGlaze(body.color)) throw new Refusal('Pick one of the glazes.')
-    const member = memberRows(row.id).find((m) => m.status === 'active' && same(m.address, body.by))
-    if (!member) throw new Refusal('Only members can repaint the pot.', 403)
+    actor(row.id, body, 'Only members can repaint the pot.')
     db.run('UPDATE pots SET color = ? WHERE id = ?', body.color, row.id)
     return c.json(await view(row.id))
   })
@@ -583,9 +615,8 @@ export function createApi(
   api.post('/pots/:id/members/reject', async (c) => {
     const row = potRow(c.req.param('id'))
     const body = c.get('body')
+    actor(row.id, body, 'Only members can turn down a request to join.')
     const members = memberRows(row.id)
-    if (!members.some((m) => m.status === 'active' && same(m.address, body.by)))
-      throw new Refusal('Only members can turn down a request to join.', 403)
     const pending = members.find((m) => m.status === 'pending' && same(m.address, body.member))
     if (!pending) throw new Refusal('Nobody with this key asked to join.', 404)
     db.run(
@@ -797,8 +828,7 @@ export function createApi(
   api.post('/pots/:id/proposals', async (c) => {
     const row = potRow(c.req.param('id'))
     const body = c.get('body')
-    const by = active(row.id).find((m) => same(m.address, body.by))
-    if (!by) throw new Refusal('Only members can propose.', 403)
+    const by = actor(row.id, body, 'Only members can propose.')
     // The request is made first: with no bot, `bot?.show(...)` would not run its argument.
     const proposalId = await propose(row, body, by.address)
     await bot?.show(proposalId)
@@ -832,7 +862,7 @@ export function createApi(
       })
       digests.set(proposal.id, digest)
     }
-    if (!chain.approvedBy(digest, owner.owner, body.signature))
+    if (!chain.signedBy(digest, owner.owner, body.signature))
       throw new Refusal('This is not the approval of this member for this request.', 403)
     db.run(
       'INSERT OR IGNORE INTO approvals (proposal_id, address, signature) VALUES (?, ?, ?)',
@@ -871,6 +901,7 @@ export function createApi(
     ) as ProposalRow | null
     if (!proposal) throw new Refusal('No such proposal.', 404)
     if (!same(proposal.by, body.by)) throw new Refusal('Only the proposer can cancel.', 403)
+    actor(proposal.pot_id, body, 'Only the proposer can cancel.')
     db.run(
       "UPDATE proposals SET status = 'void', error = 'Cancelled.' WHERE id = ? AND status = 'open'",
       proposal.id,
@@ -890,8 +921,7 @@ export function createApi(
   api.post('/pots/:id/chat', async (c) => {
     const row = potRow(c.req.param('id'))
     const body = c.get('body')
-    if (!active(row.id).some((m) => same(m.address, body.by)))
-      throw new Refusal('Only members can put the pot in a chat.', 403)
+    actor(row.id, body, 'Only members can put the pot in a chat.')
     if (!(await bot?.connect(String(body.chat ?? ''), row.id)))
       throw new Refusal('This link is old. Send /pot in the chat for a new one.', 404)
     return c.json(await view(row.id))
@@ -945,6 +975,59 @@ export function createApi(
       name: rows[0]!.name,
       pots: rows.map((r) => ({ id: r.id, name: r.pot })),
     })
+  })
+
+  // A member's device gets its tokens here and nowhere else: it proves the key. Each
+  // challenge is for one address, lasts five minutes and is answered once.
+  const challenges = new Map<string, { address: string; at: number }>()
+
+  api.post('/challenge', (c) => {
+    limit(`challenge:${caller(c)}`, 30, 600_000)
+    const { address } = c.get('body')
+    if (typeof address !== 'string' || !isAddress(address, { strict: false }))
+      throw new Refusal('The key address is not valid.')
+    // The oldest challenges are first, so the ones that ran out leave from the front.
+    for (const [challenge, issued] of challenges) {
+      if (Date.now() - issued.at < CHALLENGE_MS) break
+      challenges.delete(challenge)
+    }
+    const challenge = toHex(crypto.getRandomValues(new Uint8Array(32)))
+    challenges.set(challenge, { address, at: Date.now() })
+    return c.json({ challenge })
+  })
+
+  // Gives a key the tokens of its pots, for its signature of the sign-in hash of a challenge.
+  api.post('/tokens', (c) => {
+    limit(`tokens:${caller(c)}`, 30, 600_000)
+    const { address, challenge, signature } = c.get('body')
+    const issued = typeof challenge === 'string' ? challenges.get(challenge) : undefined
+    // Any answer uses the challenge up, right or wrong.
+    if (issued) challenges.delete(challenge)
+    if (!issued || !same(issued.address, address) || Date.now() - issued.at >= CHALLENGE_MS)
+      throw new Refusal('This sign-in ran out. Try again.', 403)
+    if (
+      typeof signature !== 'string' ||
+      !chain.signedBy(signInHash(challenge), getAddress(address), signature)
+    )
+      throw new Refusal('This is not the signature of this key.', 403)
+    const rows = db.all(
+      "SELECT pot_id, address, token FROM members WHERE lower(address) = ? AND status != 'removed'",
+      address.toLowerCase(),
+    ) as Pick<MemberRow, 'pot_id' | 'address' | 'token'>[]
+    const tokens: Record<string, string> = {}
+    for (const row of rows) {
+      // The token of a member is made at the first proof of the member's key.
+      const token = row.token ?? id(24)
+      if (!row.token)
+        db.run(
+          'UPDATE members SET token = ? WHERE pot_id = ? AND address = ?',
+          token,
+          row.pot_id,
+          row.address,
+        )
+      tokens[row.pot_id] = token
+    }
+    return c.json({ tokens })
   })
 
   return api

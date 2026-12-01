@@ -167,11 +167,14 @@ export async function approvalDigest(wire: string) {
   return digest!
 }
 
-/** Whether `signature` is the approval of the owner at `address` for the digest. */
-export function approvedBy(digest: `0x${string}`, address: Address, signature: string) {
+/**
+ * Whether `signature` is the signature of the key at `address` over `hash`. An owner's approval
+ * is one over the approval digest, and a sign-in is one over the sign-in hash.
+ */
+export function signedBy(hash: `0x${string}`, address: Address, signature: string) {
   try {
     return SignatureEnvelope.verify(SignatureEnvelope.from(signature as `0x${string}`), {
-      payload: digest,
+      payload: hash,
       address,
     })
   } catch {

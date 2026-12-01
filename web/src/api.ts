@@ -10,9 +10,14 @@ export async function api<T = Pot>(path: string, body?: unknown): Promise<T> {
   })
   const json = (await response.json().catch(() => ({ error: 'The server did not answer.' }))) as {
     error?: string
+    code?: string
   }
   if (!response.ok)
-    throw Object.assign(new Error(json.error ?? 'The request failed.'), { status: response.status })
+    throw Object.assign(new Error(json.error ?? 'The request failed.'), {
+      status: response.status,
+      // The server names a refusal that the caller can act on.
+      code: json.code,
+    })
   return json as T
 }
 

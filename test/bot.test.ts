@@ -12,6 +12,7 @@ import * as chain from '../server/chain'
 import { cardOf, SHOP, withCard } from '../server/card'
 import type { Brain } from '../server/brain'
 import type { Button, Telegram } from '../server/telegram'
+import { signInHash } from '../shared/signin'
 import type { Pot } from '../shared/types'
 import { decode } from '../shared/wire'
 
@@ -89,14 +90,14 @@ async function call<T = Pot>(path: string, body?: unknown, headers: Record<strin
 }
 
 /** Delivers one chat message to the bot, as Telegram would. */
-const say = (text: string, from = 'Ana') =>
+const say = (text: string, from = 'Ana', room = { id: chat, title: 'Lisbon crew' }) =>
   call(
     '/telegram/hook',
     {
       message: {
         message_id: 1,
         text,
-        chat: { id: chat, type: 'supergroup', title: 'Lisbon crew' },
+        chat: { ...room, type: 'supergroup' },
         from: { first_name: from },
       },
     },
@@ -318,4 +319,23 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
     memo: 'pizza',
   })
   expect(heard).toHaveLength(1)
+
+  // The bot asked with no token: it is not a member, and it does not ask over the web. A
+  // member who moves the pot to another chat needs a token. Ana's address alone, which the
+  // pot shows to anyone, moves nothing.
+  await say('/pot', 'Mallory', { id: -1002, title: 'Other chat' })
+  const link = new URL(last().buttons[0]!.url).searchParams.get('chat')!
+  await expect(call(`/pots/${id}/chat`, { chat: link, by: ana.address })).rejects.toThrow(
+    'Prove that this is you, then try again.',
+  )
+  expect((await call(`/pots/${id}`)).chat).toBe('Lisbon crew')
+  // Ana's key signs in for her token, and with it she moves the pot.
+  const { challenge } = await call<{ challenge: string }>('/challenge', { address: ana.address })
+  const { tokens } = await call<{ tokens: Record<string, string> }>('/tokens', {
+    address: ana.address,
+    challenge,
+    signature: await ana.key.sign({ hash: signInHash(challenge) }),
+  })
+  pot = await call(`/pots/${id}/chat`, { chat: link, by: ana.address, memberToken: tokens[id] })
+  expect(pot.chat).toBe('Other chat')
 }, 120_000)

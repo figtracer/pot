@@ -37,6 +37,8 @@ stay the same.
 
 - Each member's browser rebuilds the call from what the screen shows and signs
   only if the server's request matches it byte for byte.
+- A key signs one other thing: the sign-in hash, which the device makes itself.
+  It never signs bytes that the server chose.
 - The request crosses devices in an encoding that keeps bigints. The account
   object does not survive it, so the server attaches the keyless account again
   before it submits.
@@ -63,7 +65,8 @@ stay the same.
 - `server/bot.ts`, `telegram.ts` and `brain.ts` are the Telegram bot.
 - `shared/money.ts` lists the currencies a pot can hold and the glazes it can
   wear. Both the server and the client read it.
-- `shared/` holds the types and the bigint-safe JSON that both sides use.
+- `shared/` holds the types, the bigint-safe JSON and the sign-in hash that both
+  sides use.
 - `test/flow.test.ts` drives the server on testnet with headless keys.
 
 Hono and SQLite run the server. React and Vite with Viem's Tempo module run the
@@ -79,6 +82,50 @@ device.
 A `local` key is a P-256 key in the browser's storage. It exists for the solo
 demo's two friends and as a fallback where passkeys do not work. It is not safe
 for real money.
+
+## Member tokens
+
+A member's address is public: the pot shows it to anyone with the link. So a
+request that a member makes with no signature carries a secret as well, the
+member's token. Those requests are to propose, to cancel a proposal, to repaint
+the pot, to turn down a request to join and to put the pot in a chat. The body
+names the member in `by` and carries the token in `memberToken`. An approval
+needs no token, because it is a signature.
+
+A token is given only against a signature of the member's key. To open a pot or
+to join one gives none, and no view of the pot carries one. A request to join
+proves no key: anyone with the link can send one under any address. So a person
+who joins under someone else's address gets a row in the pot and nothing more,
+and only the holder of the key can act as that member.
+
+To get its tokens, a key signs in. `POST /api/challenge` returns 32 random
+bytes for an address. They last five minutes and one answer uses them up. The
+key signs `keccak256("Pot sign-in v1: " || challenge)`, and `POST /api/tokens`
+answers that signature with the token of each pot the key is in. A member's
+token is made at the first such answer, and it stays the same after that, so a
+second device of the same passkey gets the same one. A person who was removed
+and joins again gets a new token. The prefix of the hash is the point. If the
+key signed the server's bytes as they came, a server could send the approval
+digest of a transaction as a challenge and get an approval for a payment that
+nobody saw. `shared/signin.ts` makes the hash for both sides.
+
+The browser keeps the tokens with the key. The web client signs in when a key
+has no token for a pot, which is the case at the key's first request in a pot
+on a device. One answer carries the token of every pot the key is in at that
+time, so those pots need no sign-in of their own. A browser key signs in
+silence, and a
+passkey asks for Face ID or Touch ID once. When the server refuses a token, the
+answer carries `"code": "token"`, and the client signs in and sends the request
+once more.
+
+The tokens keep outsiders out. They do not bind the server, which stores them:
+the server can make any of those five requests itself. It still cannot approve.
+The bot needs no token. It asks inside the server, as the pot's own address,
+and never over the web.
+
+The challenges live in the server's memory, as the request limits do. On
+Cloudflare a Durable Object that restarts forgets them, and a sign-in that was
+under way is refused once and must be tried again.
 
 ## Roadmap
 
@@ -147,10 +194,11 @@ apps read them. The picture is one static image, `web/public/card.jpg`.
 
 - Members learn of a proposal from a link in their chat. Web push is not planned
   for the first version.
-- Anyone with a pot's link can read it and, as a member, propose. Requests to
-  the server carry no signature yet, so a member's address is taken on trust for
-  proposing, cancelling and turning down a request to join. Approvals are safe:
-  the server checks each one when it arrives, and Tempo checks it again.
+- Anyone with a pot's link can read it and can ask to join. A request to join
+  carries no proof of its key, so a person can take a place in a lobby under
+  someone else's address and with a name of their choice. That gives them no
+  token and no approval, but the creator who closes the lobby must know who is
+  in it.
 - The personal vault needs keys that do not sync between a person's devices.
   Browser passkeys on Apple devices sync through iCloud Keychain, so this preset
   needs a native helper that uses the Secure Enclave.

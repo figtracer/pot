@@ -4,7 +4,10 @@
 //   PASSKEYS=1 bun film/record.ts http://localhost:8820/?demo <framesdir> film/passkey.ts
 //
 // It opens a demo pot for test money, opens a real pot with a passkey, pays
-// the real pot from the demo pot, then pays RUNS times from the real pot.
+// the real pot from the demo pot, then pays RUNS times from the real pot. The
+// first of those payments proves the passkey to the server for its token: to
+// open a pot gives none. Two more payments follow, each after the browser
+// loses that token, so the page must prove the passkey again.
 
 const runs = Number(process.env.RUNS ?? 8)
 
@@ -98,8 +101,24 @@ const payment = (i: number) => [
   { js: paste('window.__bea') },
   { wait: 300 },
   { js: 'window.__n = ' + approvals + '.length; window.__s = window.__qa.sigs.length; undefined' },
+  { js: 'window.__p = window.__qa.posts.length; undefined' },
   { click: button('Ask the group') },
   { until: `!document.querySelector('.sheet') && ${request}`, timeout: 60000 },
+  // How the request to pay got its token: a challenge and a proof when the passkey had none
+  // or the server refused the one it had, and nothing when it had the right one.
+  {
+    js: `(() => {
+      const answers = (end) => window.__qa.posts.slice(window.__p).filter((p) => p.url.endsWith(end)).map((p) => p.status + (p.json?.code ? ' code=' + p.json.code : '')).join(', ') || 'none'
+      const key = JSON.parse(localStorage.getItem('pot:keys')).find((k) => k.kind === 'passkey')
+      return [
+        'proof: /api/challenge http=' + answers('/api/challenge'),
+        '/api/tokens http=' + answers('/api/tokens'),
+        '/proposals http=' + answers('/proposals'),
+        'passkey prompts=' + (window.__qa.sigs.length - window.__s),
+        'tokens kept for ' + JSON.stringify(Object.keys(key.tokens ?? {})),
+      ].join(' | ')
+    })()`,
+  },
   ...(i === runs ? [{ begin: true }, { wait: 1200 }] : []),
   { click: "document.querySelector('.approvals .button-go')" },
   { until: `${approvals}.length > window.__n`, timeout: 90000 },
@@ -117,6 +136,33 @@ const payment = (i: number) => [
   { js: `${request} ? (${button('cancel')}?.click(), 'cancelled an open request') : undefined` },
   { until: `!${request}`, timeout: 20000 },
   { wait: 500 },
+]
+
+// Changes the token that the passkey holds for the real pot, loads the page again and pays
+// once. The payment prints how the page got a token again.
+const proof = (i: number, label: string, change: string) => [
+  {
+    js: `(() => {
+      const keys = JSON.parse(localStorage.getItem('pot:keys'))
+      const key = keys.find((k) => k.kind === 'passkey')
+      const had = JSON.stringify(Object.keys(key.tokens ?? {}))
+      ${change}
+      localStorage.setItem('pot:keys', JSON.stringify(keys))
+      return 'the passkey had tokens for ' + had + ', and now holds ' + JSON.stringify(key.tokens ?? null)
+    })()`,
+    say: label,
+  },
+  { js: 'location.reload(); undefined' },
+  // The new page has none of the recorders, so they go in again.
+  {
+    until: `!window.__qa && document.querySelector('.title')?.textContent === 'Passkey QA' && /[1-9]/.test(document.querySelector('.balance')?.textContent ?? '') && !document.querySelector('.pair .button').disabled`,
+    timeout: 60000,
+  },
+  { js: install },
+  {
+    js: "window.__real = location.pathname.split('/')[2]; window.__bea = JSON.parse(localStorage.getItem('pot:keys')).find((k) => k.name === 'Bea').address; undefined",
+  },
+  ...payment(i),
 ]
 
 export const steps = [
@@ -216,4 +262,15 @@ export const steps = [
   },
   { js: "'high-s raw signatures: ' + window.__qa.sigs.map((s) => (s.highS ? 'high' : 'low')).join(',')" },
   { js: "'activity: ' + document.querySelector('.section .list')?.innerText.replace(/\\n+/g, ' | ')" },
+
+  // f. The passkey has no token again, as on a new device. The page proves the passkey
+  // first: one more prompt, then the payment as before.
+  ...proof(runs + 1, 'passkey with no token', 'delete key.tokens'),
+  // g. The passkey holds a token that the server does not know. The server refuses the
+  // request and names the reason, the page proves the passkey, and the request goes again.
+  ...proof(
+    runs + 2,
+    'passkey with a wrong token',
+    "key.tokens = { ...key.tokens, [window.__real]: 'not-the-token' }",
+  ),
 ]

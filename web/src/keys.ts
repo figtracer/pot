@@ -6,9 +6,11 @@
 
 import { Account, AccountConfig, Actions, createClient, P256, WebAuthnP256 } from 'viem/tempo'
 import { currencies, currencyOf, decimals } from '../../shared/money'
+import { signInHash } from '../../shared/signin'
 import { decode } from '../../shared/wire'
 import type { Address, ConfigDetail, NewMember, PayDetail, Pot, Proposal } from '../../shared/types'
 import { parseUnits } from 'viem'
+import { api } from './api'
 
 const token = currencies[0]!.token
 
@@ -21,6 +23,9 @@ export type Key = NewMember & {
   // Made for the solo demo. Such a key acts in its demo pot only: it is never the
   // person's key for a real pot, and it leaves with the demo pot.
   demo?: boolean
+  // The secret the server gave this key in each pot, by pot id, when the key signed in. A
+  // request that a member makes carries it, because the member's address alone is public.
+  tokens?: Record<string, string>
 }
 
 const store = 'pot:keys'
@@ -37,6 +42,14 @@ function save(key: Key) {
   const rest = keys().filter((k) => k.address !== key.address)
   localStorage.setItem(store, JSON.stringify([...rest, key]))
   return key
+}
+
+/** Keeps the tokens that the server gave a key. The key stays where it is in the list. */
+function keep(key: Key, tokens: Record<string, string>) {
+  const next = keys().map((k) =>
+    k.address === key.address ? { ...k, tokens: { ...k.tokens, ...tokens } } : k,
+  )
+  localStorage.setItem(store, JSON.stringify(next))
 }
 
 /** The person's own key, for real pots. A demo key is not one. */
@@ -117,6 +130,8 @@ export async function findPasskey() {
     publicKey: credential.publicKey,
     kind: 'passkey',
     self: true,
+    // A browser that already had this key keeps the tokens it holds.
+    tokens: keys().find((k) => k.address === account.address)?.tokens,
   })
   return { key, pots: found!.pots }
 }
@@ -140,6 +155,57 @@ export const asMember = ({ name, address, credentialId, publicKey, kind }: Key):
   publicKey,
   kind,
 })
+
+/**
+ * What a member's request carries: who acts, and the token that proves it. The field is not
+ * `token`, which in a request to pay is the currency.
+ */
+const acting = (potId: string, key: Key) => ({
+  by: key.address,
+  // Read from the store, because the caller's copy of the key can be from before a proof.
+  memberToken: keys().find((k) => k.address === key.address)?.tokens?.[potId],
+})
+
+/**
+ * Proves a key to the server, which answers with the token of every pot the key is in. All of
+ * them are kept, so one proof serves each of those pots. The server sends a random challenge
+ * and the key signs the sign-in hash of it, never the bytes themselves. A browser key signs
+ * in silence. A passkey asks for Face ID or Touch ID once.
+ */
+async function prove(key: Key) {
+  const { challenge } = await api<{ challenge: string }>('/challenge', { address: key.address })
+  const signature = await signer(key).sign({ hash: signInHash(challenge) })
+  const { tokens } = await api<{ tokens: Record<string, string> }>('/tokens', {
+    address: key.address,
+    challenge,
+    signature,
+  })
+  keep(key, tokens)
+}
+
+/**
+ * Posts a request that a member makes, as the key. A key with no token for the pot proves
+ * itself first: to open a pot or to join one gives no token, so that is the case at the
+ * key's first request in a pot on this device. When the server refuses the token, the key
+ * proves itself and the request goes once more.
+ */
+export async function act<T = Pot>(
+  potId: string,
+  key: Key,
+  path: string,
+  body: Record<string, unknown> = {},
+) {
+  const post = () => api<T>(path, { ...body, ...acting(potId, key) })
+  const fresh = !acting(potId, key).memberToken
+  if (fresh) await prove(key)
+  try {
+    return await post()
+  } catch (error) {
+    if (fresh || (error as { code?: string }).code !== 'token') throw error
+    await prove(key)
+    return post()
+  }
+}
 
 /** The keys in this browser that belong to active members of the pot. */
 export function held(pot: Pot) {

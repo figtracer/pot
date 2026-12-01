@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Glaze } from '../../shared/money'
 import { api, known, remember } from './api'
 import {
+  act,
   asMember,
   createLocal,
   createPasskey,
@@ -217,7 +218,7 @@ export function Home({ go, say }: Shell) {
                   disabled={Boolean(busy)}
                   onClick={() =>
                     run('Connecting…', async () => {
-                      await api(`/pots/${p.id}/chat`, { chat, by: me.address })
+                      await act(p.id, me, `/pots/${p.id}/chat`, { chat })
                       go(`/p/${p.id}`)
                     })
                   }

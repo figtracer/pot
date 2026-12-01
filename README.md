@@ -50,6 +50,10 @@ approve it. No seed phrase, no hardware wallet and no contract.
   which leaves one more fine line. Each currency has its own coin.
 - The server is a mailbox. It stores the pot's configuration and passes requests
   between members, and it never holds a key.
+- To ask, cancel, repaint or turn down in a member's name, a request carries
+  that member's token. The server gives the token only against a signature of
+  the member's key. The address alone is not enough, because the pot shows it
+  to everyone.
 - Each device rebuilds the transaction from what the screen shows and signs only
   if the server's request matches it.
 - A solo demo puts two friends' keys in your browser, so one person can see the
@@ -161,9 +165,19 @@ a payment. A new person asks to join from the invite link.
 | Change a pot's members or threshold | No |
 | Change a payment after a member approved it | No |
 | Refuse or delay a proposal | Yes |
+| Ask to pay, cancel a request, repaint, turn down a request to join or move the pot's chat, in a member's name | Yes |
+| Turn a member's sign-in into an approval | No |
 | See each pot's members, balances and payments | Yes |
 | Lose the configuration of a pot that never transacted | Yes |
 | Hold test money, in a key of its own, and give it to demo pots | Yes |
+
+What needs no approval needs a member's token: to ask, to cancel, to repaint,
+to turn down a request to join and to put the pot in a chat. A token is given
+only against a signature of the member's key. To open a pot or to join one
+gives no token: the device signs in at the key's first such request. It signs a
+hash that it makes itself from the server's challenge, so the server cannot
+pass a transaction as a sign-in. The server makes the tokens and stores them,
+so they keep outsiders out and do not bind the server.
 
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See
@@ -175,9 +189,11 @@ the server. Before that, the saved configuration is the only record. See
 | --- | :---: |
 | Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
 | The same flow on the deployed site | Yes |
+| A request in a member's name without that member's token is refused, only the key signs in for the token, and to join under another person's address gives none (server) | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |
 | The 3D pot: crack, break, pay out and repair, desktop and phone size, headless at 60 fps | Yes |
 | Passkeys from a virtual authenticator in a headless browser: make one, approve, pay | Yes |
+| The same passkey signs in for its token at the first request, for one that its browser lost, and for one that the server refuses | Yes |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
 | The 3D pot on a real phone, and how the sounds sound | No |
 | Two people on two devices at the same time | No |
