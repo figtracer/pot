@@ -7,7 +7,7 @@
 // of a challenge, never bytes that the server chose.
 
 import { Mppx, tempo } from 'mppx/client'
-import { BaseError, getAddress, isAddress, parseUnits, stringToHex } from 'viem'
+import { BaseError, getAddress, isAddress, keccak256, parseUnits, stringToHex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { Account, Actions, createClient } from 'viem/tempo'
 import { decimals } from '../shared/money'
@@ -214,6 +214,24 @@ async function withKey<T>(
   })
 }
 
+/** Whether an error means that the node's answer was lost, not that Tempo refused. */
+const unreachable = (error: unknown) =>
+  /HTTP request failed|fetch failed|timed out|Bad Gateway|Service Unavailable|502|503|504/i.test(
+    String(error),
+  )
+
+/** Runs a read that sends nothing, again after a lost answer, at most three times. */
+async function lost<T>(read: () => Promise<T>) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read()
+    } catch (error) {
+      if (attempt >= 3 || !unreachable(error)) throw error
+      await new Promise((done) => setTimeout(done, 1500 * attempt))
+    }
+  }
+}
+
 /** Pays `amount` of the budget's currency to `to` from the pot, with a key that has enough left. */
 export async function pay(
   wallet: Wallet,
@@ -230,20 +248,38 @@ export async function pay(
     throw new AgentError('A memo has at most 32 bytes.', 'refused')
   const value = parseUnits(amount, decimals)
   const client = chain(wallet.token)
-  const { result, key, boost } = await withKey(wallet, value, (account) =>
-    client.sendTransactionSync({
-      account,
-      calls: [
-        Actions.token.transfer.call({
-          token: wallet.token,
-          to,
-          amount: value,
-          ...(options.memo ? { memo: stringToHex(options.memo, { size: 32 }) } : {}),
-        }),
-      ],
-      feeToken: wallet.token,
-    } as never),
-  )
+  const { result, key, boost } = await withKey(wallet, value, async (account) => {
+    // The payment is signed once, so sending it again cannot pay twice: Tempo takes one
+    // transaction with this hash at most. The node sometimes answers with an error page after
+    // it took the transaction, so a failed send first looks for the receipt.
+    const request = await lost(() =>
+      client.prepareTransactionRequest({
+        account,
+        calls: [
+          Actions.token.transfer.call({
+            token: wallet.token,
+            to,
+            amount: value,
+            ...(options.memo ? { memo: stringToHex(options.memo, { size: 32 }) } : {}),
+          }),
+        ],
+        feeToken: wallet.token,
+      } as never),
+    )
+    const serializedTransaction = (await client.signTransaction(request as never)) as Hex
+    const hash = keccak256(serializedTransaction)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await client.sendRawTransactionSync({ serializedTransaction })
+      } catch (error) {
+        const landed = await client.getTransactionReceipt({ hash }).catch(() => null)
+        if (landed) return landed
+        // A refusal by Tempo, such as a spent limit, is final; only a lost answer is tried again.
+        if (attempt >= 3 || !unreachable(error)) throw error
+        await new Promise((done) => setTimeout(done, 1500 * attempt))
+      }
+    }
+  })
   if (result.status !== 'success')
     throw new AgentError('Tempo took the payment, but it reverted.', 'refused', {
       hash: result.transactionHash,

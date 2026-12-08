@@ -3,7 +3,7 @@
 //
 //   bun film/record.ts <url> <framesdir> <scenario.ts>
 //
-// MOBILE=1 records a phone. BROWSER names the browser's binary; it must be a
+// MOBILE=1 records a phone, and WIDE=1 a wider desktop. BROWSER names the browser's binary; it must be a
 // Chromium with WebGPU. PASSKEYS=1 gives the browser a virtual authenticator,
 // so the app makes and uses real passkeys. encode.swift makes the film from
 // the frames.
@@ -32,9 +32,12 @@ const out = resolve(frameDir!)
 mkdirSync(out, { recursive: true })
 const { steps } = (await import(resolve(scenario!))) as { steps: Step[] }
 const mobile = Boolean(process.env.MOBILE)
+// WIDE=1 gives the stage more room beside the panel, for a film that draws on it.
 const view = mobile
   ? { width: 390, height: 844, scale: 2 }
-  : { width: 1280, height: 720, scale: 1.5 }
+  : process.env.WIDE
+    ? { width: 1600, height: 900, scale: 1.2 }
+    : { width: 1280, height: 720, scale: 1.5 }
 
 const port = 9400 + Math.floor(Math.random() * 300)
 const proc = Bun.spawn(
