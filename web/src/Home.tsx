@@ -158,7 +158,6 @@ export function Home({ go, say }: Shell) {
       <Switcher go={go} />
 
       <div className="intro">
-        <h1 className="title">A group chat with a bank account</h1>
         <p className="lede">
           A pot is shared money. Anyone in it can ask to pay someone, and the money moves only when
           enough of you approve.
