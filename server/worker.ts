@@ -4,6 +4,7 @@
 
 import { DurableObject } from 'cloudflare:workers'
 import { Hono } from 'hono'
+import { isNetwork } from '../shared/network'
 import { createApi, type Db, schema } from './app'
 import { claude } from './brain'
 import { type Card, withCard } from './card'
@@ -19,6 +20,8 @@ type Env = {
   // Which Claude model reads requests, when a key is set.
   POT_MODEL?: string
   POT_ORIGIN?: string
+  // The network of a new pot: `testnet` or `mainnet`. Default testnet.
+  POT_NETWORK?: string
 }
 
 export class PotStore extends DurableObject<Env> {
@@ -43,7 +46,8 @@ export class PotStore extends DurableObject<Env> {
             brain: env.ANTHROPIC_API_KEY ? claude(env.ANTHROPIC_API_KEY, env.POT_MODEL) : undefined,
           }
         : undefined
-    this.app = new Hono().route('/api', createApi(db, { bot }))
+    const network = isNetwork(env.POT_NETWORK) ? env.POT_NETWORK : undefined
+    this.app = new Hono().route('/api', createApi(db, { bot, network }))
   }
 
   override fetch(request: Request) {

@@ -1,35 +1,53 @@
 // The currencies a pot can hold and the glazes a pot can wear. Both sides
 // use this list, so a pot looks the same to every member.
 
+import { alphausd, ousd, usdce } from 'viem/tokens'
+import { chains, type Network } from './network'
 import type { Address } from './types'
 
 export type Currency = {
   token: Address
   symbol: string
+  // The networks that have this token at this address.
+  networks: Network[]
   // How the 3D coin of this currency looks.
   color: string
   mark: string
 }
 
 /**
- * The dollars a pot holds on Tempo. Each has six decimals. The first one is
+ * The dollars a pot can hold on Tempo. Each has six decimals. The first one is
  * the default: a payment uses it when it names no currency, and it pays the
- * fee of a change to the pot.
+ * fee of a change to the pot. It is OUSD, which has one address on both
+ * networks, so every pot has the same default.
  */
 export const currencies: Currency[] = [
   {
-    token: '0x20c0000000000000000000006a37DA5C996874BE',
-    symbol: 'OUSD',
+    token: ousd.addresses[chains.mainnet.id],
+    symbol: ousd.symbol,
+    networks: ['testnet', 'mainnet'],
     color: '#e0873a',
     mark: 'O',
   },
   {
-    token: '0x20c0000000000000000000000000000000000001',
-    symbol: 'alphaUSD',
+    token: alphausd.addresses[chains.testnet.id],
+    symbol: alphausd.symbol,
+    networks: ['testnet'],
+    color: '#2775CA',
+    mark: '$',
+  },
+  {
+    token: usdce.addresses[chains.mainnet.id],
+    symbol: usdce.symbol,
+    networks: ['mainnet'],
     color: '#2775CA',
     mark: '$',
   },
 ]
+
+/** The currencies a pot on `network` can hold, the default one first. */
+export const currenciesOn = (network: Network) =>
+  currencies.filter((c) => c.networks.includes(network))
 
 export const decimals = 6
 
@@ -43,6 +61,7 @@ export const currencyOf = (token: string | undefined): Currency =>
     ? {
         token: token as Address,
         symbol: `${token.slice(0, 6)}…${token.slice(-4)}`,
+        networks: [],
         color: '#8a8a92',
         mark: '$',
       }

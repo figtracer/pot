@@ -1,5 +1,7 @@
 // Shapes that the server returns and the web client reads.
 
+import type { Network } from './network'
+
 export type Address = `0x${string}`
 
 export type Member = {
@@ -58,6 +60,8 @@ export type Pot = {
   name: string
   status: 'lobby' | 'open'
   demo: boolean
+  // Where the pot's account is. A testnet pot holds test money.
+  network: Network
   address: Address | null
   threshold: number
   // The saved configuration, so a device can rebuild what it is asked to sign.

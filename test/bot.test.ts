@@ -8,6 +8,7 @@ import { expect, test } from 'bun:test'
 import { Hono } from 'hono'
 import { Account, createClient, P256 } from 'viem/tempo'
 import { createApi, type Db, schema } from '../server/app'
+import { parse } from '../server/bot'
 import * as chain from '../server/chain'
 import { cardOf, SHOP, withCard } from '../server/card'
 import type { Brain } from '../server/brain'
@@ -73,6 +74,8 @@ const app = new Hono().route(
     bot: { origin: 'https://pot.test', secret, telegram: recorded, brain },
     submit,
     retryMs: 100,
+    // Mainnet takes pots here, and no node is asked.
+    live: async () => true,
   }),
 )
 
@@ -352,3 +355,37 @@ test('a chat sets up a pot, asks the bot to pay, and approves', async () => {
   expect(logged()).toEqual(['-1001'])
   expect(db.all('SELECT chat_id FROM chats')).toEqual([])
 }, 120_000)
+
+test('the bot buys nothing for a pot that holds real money', async () => {
+  const ana = person('Ana')
+  const room = { id: -1003, title: 'Flat' }
+  await say('/pot', 'Ana', room)
+  const invite = new URL(last().buttons[0]!.url).searchParams.get('chat')!
+  const { id, creatorToken } = await call<{ id: string; creatorToken: string }>('/pots', {
+    name: 'Rent',
+    chat: invite,
+    network: 'mainnet',
+    member: ana.member,
+  })
+  await call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+
+  // The shop is a stand-in address, so a purchase there would lose real money.
+  await say('/buy 30 pizza', 'Ana', room)
+  expect(last().html).toBe('I cannot buy things with real money yet. Ask me to pay a person.')
+  // A dollar that only testnet has is not one of this pot's.
+  await say('/pay Ana 5 alphaUSD', 'Ana', room)
+  expect(last().html).toBe('The pot holds OUSD, USDC.e.')
+  expect((await call(`/pots/${id}`)).proposals).toEqual([])
+}, 60_000)
+
+test('the bot reads a currency whose symbol has a dot', () => {
+  expect(parse('pay Bruno 20 USDC.e for dinner')).toEqual({
+    name: 'request_payment',
+    input: { to: 'Bruno', amount: '20', currency: 'USDC.e', reason: 'dinner' },
+  })
+  // The dot stands for itself: other text there is the reason, not the currency.
+  expect(parse('pay Bruno 20 USDCxe')).toEqual({
+    name: 'request_payment',
+    input: { to: 'Bruno', amount: '20', reason: 'USDCxe' },
+  })
+})

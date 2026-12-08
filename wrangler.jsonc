@@ -4,6 +4,8 @@
   "main": "server/worker.ts",
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
+  // The network of a new pot: "testnet" or "mainnet". The pots that exist keep theirs.
+  "vars": { "POT_NETWORK": "testnet" },
   "assets": {
     "directory": "web/dist",
     "binding": "ASSETS",

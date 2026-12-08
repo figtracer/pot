@@ -64,7 +64,8 @@ stay the same.
   itself in development.
 - `server/bot.ts`, `telegram.ts` and `brain.ts` are the Telegram bot.
 - `shared/money.ts` lists the currencies a pot can hold and the glazes it can
-  wear. Both the server and the client read it.
+  wear. `shared/network.ts` lists the networks. Both the server and the client
+  read them.
 - `shared/` holds the types, the bigint-safe JSON and the sign-in hash that both
   sides use.
 - `test/flow.test.ts` drives the server on testnet with headless keys.
@@ -170,15 +171,36 @@ member next looks at the pot.
 6. **Budgets.** A pot grants an access key with a spending limit and a period,
    so an agent or a service spends within what the group approved.
 7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
-   scheduled for December 8, 2026.
+   scheduled for December 8, 2026. Done: each pot has a network, and the server
+   opens mainnet pots once the upgrade is live. Not done: a transaction of a pot
+   on mainnet, which cannot run before the upgrade, and real purchases.
 8. **Bounties.** A pot posts work with a price, anyone with the link claims it,
    and the members approve the payout. An earlier version had this; it was
    removed to keep one simple kind of pot, and it is in the git history.
 
+## Networks
+
+A pot is on one network, testnet or mainnet. The server stores it with the pot
+when the lobby opens, and it never changes: a prepared request holds the chain
+id, and the owners' approvals are of that request. `server/chain.ts` has one
+client for each network, and every call to Tempo names the network of its pot.
+
+A new pot takes the network that the server is set to, `POT_NETWORK`, and a
+request to open a pot can name the other one. A demo pot is always on testnet,
+because only testnet has a faucet. The server opens a pot on a network only when
+configurable accounts are live there. It reads the code of their precompile,
+`0xAACC…0000`: Tempo gives every active precompile the code `0xef`. Once a
+network answers yes, the server does not ask again.
+
+A pot's address has no chain id in it, so the same owners hold the same address
+on both networks. The app does not use this: a pot shows and spends the money of
+its own network only.
+
 ## Money and colour
 
-A pot holds every currency in `shared/money.ts`: OUSD and alphaUSD. The balance
-is their sum. The testnet faucet pays a million of each dollar, which no group
+A pot holds the currencies that `shared/money.ts` lists for its network: OUSD
+and alphaUSD on testnet, OUSD and USDC.e on mainnet. OUSD has one address on
+both networks and is the default of every pot. The balance is their sum. The testnet faucet pays a million of each dollar, which no group
 holds. So the faucet fills the tap, an account whose key the server makes at
 first use, and the tap pays a demo pot $400 of each currency at one time. A pot that is
 not a demo gets no test money: people send to its address, or press Add money,
@@ -212,7 +234,9 @@ are addressed to it: a command, a mention or a reply.
 
 Not built: real purchases. The paid services an agent can buy from take real
 money on mainnet, where configurable accounts arrive on December 8, 2026. Until
-then `request_purchase` pays a stand-in address and says so.
+then `request_purchase` pays a stand-in address and says so. For a pot on
+mainnet the bot refuses the purchase: real money sent to the stand-in address
+would be lost.
 
 ## Links and previews
 

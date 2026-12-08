@@ -17,8 +17,9 @@ Pot is shared money for a group of people, built on Tempo
 Each member joins with a passkey, and a payment runs only when enough members
 approve it. No seed phrase, no hardware wallet and no contract.
 
-> Pot is a prototype and runs on Tempo testnet only, with play money. Try it at
-> [pot.figtracer.com](https://pot.figtracer.com).
+> Pot is a prototype. The live site opens pots on Tempo testnet, with play money.
+> Try it at [pot.figtracer.com](https://pot.figtracer.com). A pot on mainnet waits
+> for Tempo's T14 upgrade: see [networks](#networks).
 
 ## Highlights
 
@@ -32,7 +33,8 @@ approve it. No seed phrase, no hardware wallet and no contract.
   left, and one Approve button.
 - A landed request opens as the transaction Tempo recorded: who signed, the
   fee, the block and a link to the explorer.
-- A pot holds two currencies at once, OUSD and alphaUSD, and each payment picks one.
+- A pot holds two currencies at once, and each payment picks one: OUSD and
+  alphaUSD on testnet, OUSD and USDC.e on mainnet.
 - Anyone can add money. **Add money** opens Tempo Wallet with the amount, the
   currency and the pot's address, or you send to the address yourself. Only the
   solo demo pot gets free test money.
@@ -80,6 +82,19 @@ bun run build && bun run start   # one Bun process with a SQLite file, port 8787
 bun run deploy                   # Cloudflare Workers, store in a Durable Object
 ```
 
+## Networks
+
+A pot is on one Tempo network from the start, testnet or mainnet, and stays
+there. A new pot is on testnet. To open new pots on mainnet, set
+`POT_NETWORK=mainnet`: in the environment for Bun, in `vars` in `wrangler.jsonc`
+for Cloudflare. A demo pot is on testnet in both cases, and the pots that exist
+keep their network.
+
+The server refuses a mainnet pot until Tempo has configurable accounts there.
+It asks a mainnet node whether their precompile has code, so no date is in the
+code. To open one pot on the other network, add `?network=mainnet` or
+`?network=testnet` to the home page's address.
+
 `bun test` drives the server through a pot's whole life on testnet: payments in
 two currencies, a new member, a removed one, and a chat that sets up a pot and
 pays through the bot (with a recorded Telegram and a scripted model).
@@ -113,7 +128,7 @@ curl -X POST https://your.host/api/telegram/setup -H "x-pot-secret: $TELEGRAM_SE
 ```
 
 On the test network a purchase pays a stand-in address and the chat is told that
-nothing real was bought.
+nothing real was bought. For a pot on mainnet the bot refuses to buy.
 
 ## Recording the films
 
@@ -191,6 +206,8 @@ the server. Before that, the saved configuration is the only record. See
 | Path | |
 | --- | :---: |
 | Pay, add a member, remove a member, change the threshold (server, testnet) | Yes |
+| A pot keeps its network, and mainnet is refused until Tempo has the accounts there (server) | Yes |
+| A pot on mainnet: any transaction with real money | No |
 | The same flow on the deployed site | Yes |
 | A request in a member's name without that member's token is refused, only the key signs in for the token, and to join under another person's address gives none (server) | Yes |
 | The whole flow in a browser with keys stored in the browser | Yes |

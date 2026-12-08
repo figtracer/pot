@@ -55,5 +55,3 @@ export const usd = (base: string | null | undefined) => {
 }
 
 export const short = (address: string) => `${address.slice(0, 6)}…${address.slice(-4)}`
-
-export const explorer = 'https://explore.testnet.tempo.xyz'

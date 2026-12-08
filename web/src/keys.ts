@@ -7,6 +7,7 @@
 import * as Passkey from 'ox/WebAuthnP256'
 import { Account, AccountConfig, Actions, createClient, P256, WebAuthnP256 } from 'viem/tempo'
 import { currencies, currencyOf, decimals } from '../../shared/money'
+import { chains } from '../../shared/network'
 import { signInHash } from '../../shared/signin'
 import { decode } from '../../shared/wire'
 import type { Address, ConfigDetail, NewMember, PayDetail, Pot, Proposal } from '../../shared/types'
@@ -15,7 +16,10 @@ import { api } from './api'
 
 const token = currencies[0]!.token
 
-const client = createClient({ feeToken: token, testnet: true })
+const clients = {
+  testnet: createClient({ chain: chains.testnet, feeToken: token }),
+  mainnet: createClient({ chain: chains.mainnet, feeToken: token }),
+}
 
 export type Key = NewMember & {
   privateKey?: `0x${string}`
@@ -360,8 +364,9 @@ export async function sign(pot: Pot, proposal: Proposal, key: Key) {
   // the node for the chain id first, and Safari opens a passkey prompt only right after the
   // press. This is the same call that it makes, with the chain id the client already has.
   const account = signer(key)
+  const { chain } = clients[pot.network]
   return account.signTransaction(
-    { ...request, account, chainId: client.chain.id } as never,
-    { serializer: client.chain.serializers?.transaction } as never,
+    { ...request, account, chainId: chain.id } as never,
+    { serializer: chain.serializers?.transaction } as never,
   )
 }
