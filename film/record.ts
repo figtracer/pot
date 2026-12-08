@@ -19,6 +19,9 @@ type Step = {
   click?: string
   type?: string
   js?: string
+  // An async function that the recorder awaits, such as a command the scenario runs itself.
+  // It gets a way to evaluate JavaScript in the page, to read the page or to draw on it.
+  run?: (page: (expression: string) => Promise<unknown>) => Promise<unknown>
   speed?: number
   begin?: boolean
   // Moves the pointer without a tap: to an element, or to a point.
@@ -209,6 +212,10 @@ for (const step of steps) {
   }
   if (step.js) {
     const value = await run(step.js)
+    if (value !== undefined) console.log(' →', String(value).slice(0, 300))
+  }
+  if (step.run) {
+    const value = await step.run(run)
     if (value !== undefined) console.log(' →', String(value).slice(0, 300))
   }
   if (step.speed) speeds.push({ t: now(), speed: step.speed })
