@@ -5,7 +5,7 @@
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
   // The network of a new pot: "testnet" or "mainnet". The pots that exist keep theirs.
-  "vars": { "POT_NETWORK": "testnet" },
+  "vars": { "POT_NETWORK": "mainnet" },
   // mppx can load the MCP SDK, an optional package that the pot does not use.
   "alias": { "@modelcontextprotocol/sdk/types.js": "./server/no-mcp.ts" },
   "assets": {
