@@ -4,6 +4,8 @@
   "main": "server/worker.ts",
   "compatibility_date": "2026-10-23",
   "compatibility_flags": ["nodejs_compat"],
+  // mppx can load the MCP SDK, an optional package that the pot does not use.
+  "alias": { "@modelcontextprotocol/sdk/types.js": "./server/no-mcp.ts" },
   "assets": {
     "directory": "web/dist",
     "binding": "ASSETS",

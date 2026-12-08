@@ -1,10 +1,19 @@
 // One pot: its lobby while friends join, then the pot itself. The panel
 // says what the pot holds and what to do next; the 3D pot shows it.
 
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
+import { cash, describeAgent, isAgentKind } from '../../shared/agents'
 import { currencies, currencyOf, type Glaze } from '../../shared/money'
-import type { ConfigDetail, Member, PayDetail, Pot, Proposal } from '../../shared/types'
+import type {
+  BoostDetail,
+  ConfigDetail,
+  Member,
+  PayDetail,
+  Pot,
+  Proposal,
+} from '../../shared/types'
+import { AgentSheet, agentMeta, Agents } from './agents'
 import { api, dollars, explorer, forget, known, remember, short, usd } from './api'
 import {
   act,
@@ -22,7 +31,19 @@ import {
 import type { Shell } from './main'
 import { Approvals, Caption, People, Receipt, weightOf as signedWeight } from './multisig'
 import { setKnock, withDirector } from './Scene'
-import { Button, Face, Field, Page, Section, Sheet, Swatches, Switcher } from './ui'
+import {
+  Button,
+  copy,
+  Face,
+  Field,
+  fit,
+  Page,
+  Section,
+  Sheet,
+  Swatches,
+  Switcher,
+  toClipboard,
+} from './ui'
 import { prepare, send } from './wallet'
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -144,29 +165,6 @@ const exact = (amount: string) => {
   const [whole = '0', part = ''] = amount.split('.')
   const decimals = part.replace(/0+$/, '').padEnd(2, '0')
   return `${Number(whole).toLocaleString('en-US')}.${decimals}`
-}
-
-/**
- * The size of the big amount field: as wide as what is typed, with smaller digits past
- * seven characters, so the first digit never leaves the box.
- */
-const fit = (value: string): CSSProperties => {
-  const length = Math.max(value.length, 1)
-  return {
-    width: `${length}ch`,
-    fontSize: length > 7 ? `${Math.round((52 * 7) / length)}px` : undefined,
-  }
-}
-
-/** Copies text. Where the browser has no clipboard, or refuses, it rejects. */
-const toClipboard = (text: string) =>
-  navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('none'))
-
-function copy(text: string, say: Shell['say'], what: string) {
-  toClipboard(text).then(
-    () => say(`${what} copied.`),
-    () => say(text),
-  )
 }
 
 /**
@@ -489,6 +487,15 @@ function DeleteSheet({
   const [busy, setBusy] = useState(false)
   const creatorToken = known().find((p) => p.id === pot.id)?.creatorToken
   const funded = pot.balance != null && BigInt(pot.balance) > 0n
+  // A key that the members gave an agent keeps working on Tempo after the pot is deleted here.
+  const now = Date.now() / 1000
+  const agentKeys =
+    pot.status === 'open' &&
+    pot.agents.some(
+      (a) =>
+        (a.status === 'active' && (a.expiry ?? 0) > now) ||
+        a.boosts.some((b) => b.status === 'active' && b.expiry > now),
+    )
 
   const remove = async () => {
     setBusy(true)
@@ -521,6 +528,22 @@ function DeleteSheet({
       </Sheet>
     )
 
+  // A real pot keeps its agents' keys in check only while it exists here, so the server refuses
+  // to delete it while one of them can still sign.
+  if (creatorToken && agentKeys && !pot.demo)
+    return (
+      <Sheet title="Revoke the agents first" onClose={onClose}>
+        <p className="fine">
+          An agent of “{pot.name}” still holds a key. The key would keep working on Tempo after the
+          pot is gone from here, where nobody could revoke it any more. Revoke the agents, then
+          delete the pot.
+        </p>
+        <Button tone="go" onClick={onClose}>
+          Keep it
+        </Button>
+      </Sheet>
+    )
+
   return (
     <Sheet title={creatorToken ? 'Delete this pot?' : 'Remove this pot?'} onClose={onClose}>
       {creatorToken ? (
@@ -530,6 +553,9 @@ function DeleteSheet({
             ? pot.demo && funded
               ? ` Its test money, $${usd(pot.balance)}, stays in its account on Tempo.`
               : ' Its empty account stays on Tempo.'
+            : ''}
+          {agentKeys
+            ? ' Its agents keep their keys on Tempo until the keys expire, unless you revoke them first.'
             : ''}
         </p>
       ) : (
@@ -558,7 +584,9 @@ function Open({ pot, busy, run, say, go }: Props) {
   const listed = known().find((p) => p.id === pot.id)
   const creatorToken = listed?.creatorToken
 
-  const [sheet, setSheet] = useState<'pay' | 'add' | 'members' | 'join' | 'delete' | null>(null)
+  const [sheet, setSheet] = useState<
+    'pay' | 'add' | 'members' | 'join' | 'delete' | 'agent' | null
+  >(null)
   const [amount, setAmount] = useState('')
   const [to, setTo] = useState('')
   const [memo, setMemo] = useState('')
@@ -710,9 +738,29 @@ function Open({ pot, busy, run, say, go }: Props) {
     run('Repainting…', () => act(pot.id, proposer!, `/pots/${pot.id}/color`, { color }))
 
   const title = (p: Proposal) => {
+    if (isAgentKind(p.kind)) return describeAgent(p)
     if (p.kind !== 'pay') return (p.detail as ConfigDetail).summary
     const detail = p.detail as PayDetail
     return `Pay $${exact(detail.amount)} to ${who(detail.to) ?? short(detail.to)}`
+  }
+
+  /** What a request does, in lower case, after "1 more to": "pay $20.00 to Bruno". */
+  const doing = (p: Proposal) => {
+    if (p.kind === 'boost') {
+      const { agent, amount } = p.detail as BoostDetail
+      return `give ${agent} ${cash(amount)} once`
+    }
+    return title(p).replace(/^./, (first) => first.toLowerCase())
+  }
+
+  /** Opens the pot on one request, as a link to it does. */
+  const showRequest = (id: string) => {
+    setPicked(id)
+    requestAnimationFrame(() =>
+      document
+        .getElementById(`request-${id}`)
+        ?.scrollIntoView({ block: 'center', behavior: 'smooth' }),
+    )
   }
 
   /** The link that opens the pot on one request, with its own preview in a chat. */
@@ -775,7 +823,7 @@ function Open({ pot, busy, run, say, go }: Props) {
         <Caption
           pot={pot}
           proposal={focus}
-          doing={focus ? title(focus).replace(/^./, (first) => first.toLowerCase()) : undefined}
+          doing={focus ? doing(focus) : undefined}
           sent={pot.proposals.find((p) => p.id === landed)}
         />
       }
@@ -811,10 +859,19 @@ function Open({ pot, busy, run, say, go }: Props) {
               <li key={p.id} id={`request-${p.id}`} className="request" data-focus={p === focus}>
                 <p className="request-title">{title(p)}</p>
                 <p className="request-meta">
-                  {p.kind === 'pay' ? `${currencyOf(detail.token).symbol} · ` : ''}
-                  {p.kind === 'pay' && detail.memo ? `${detail.memo} · ` : ''}
-                  asked by{' '}
-                  {detail.asker ? `${detail.asker} in the chat` : (who(p.by) ?? short(p.by))} ·{' '}
+                  {isAgentKind(p.kind) ? (
+                    `${agentMeta(p, who)} · `
+                  ) : (
+                    <>
+                      {p.kind === 'pay' ? `${currencyOf(detail.token).symbol} · ` : ''}
+                      {p.kind === 'pay' && detail.memo ? `${detail.memo} · ` : ''}
+                      asked by{' '}
+                      {detail.asker
+                        ? `${detail.asker} in the chat`
+                        : (who(p.by) ?? short(p.by))}{' '}
+                      ·{' '}
+                    </>
+                  )}
                   {ago(p.createdAt)}
                 </p>
                 <Approvals
@@ -840,15 +897,19 @@ function Open({ pot, busy, run, say, go }: Props) {
                   >
                     Share
                   </button>
-                  {proposer && same(p.by, proposer.address) ? (
+                  {/* An agent's request has no member behind it, so any member can turn it down. */}
+                  {proposer &&
+                  (same(p.by, proposer.address) || p.kind === 'budget' || p.kind === 'boost') ? (
                     <button
                       className="quiet"
                       disabled={Boolean(busy)}
                       onClick={() =>
-                        run('Cancelling…', () => act(pot.id, proposer, `/proposals/${p.id}/cancel`))
+                        run(same(p.by, proposer.address) ? 'Cancelling…' : 'Turning down…', () =>
+                          act(pot.id, proposer, `/proposals/${p.id}/cancel`),
+                        )
                       }
                     >
-                      cancel
+                      {same(p.by, proposer.address) ? 'cancel' : 'turn down'}
                     </button>
                   ) : null}
                 </div>
@@ -888,6 +949,8 @@ function Open({ pot, busy, run, say, go }: Props) {
         </Button>
       )}
 
+      <Agents pot={pot} proposer={proposer} busy={busy} run={run} onAdd={() => setSheet('agent')} />
+
       {past.length ? (
         <Section title="Activity">
           <ul className="list">
@@ -906,9 +969,9 @@ function Open({ pot, busy, run, say, go }: Props) {
                     {p.status === 'sent'
                       ? `approved by ${p.approvals.map((a) => who(a) ?? short(a)).join(' + ')} · ${ago(p.createdAt)}`
                       : p.status === 'void'
-                        ? // A member cancelled it, or a change of members ended it.
-                          /^cancelled/i.test(p.error ?? 'Cancelled')
-                          ? 'cancelled'
+                        ? // A member cancelled it or turned it down, or a change of members ended it.
+                          /^(cancelled|turned down)/i.test(p.error ?? 'Cancelled')
+                          ? (p.error ?? 'Cancelled').replace(/\.$/, '').toLowerCase()
                           : `ended · ${p.error}`
                         : `failed · ${p.error ?? ''}`}
                   </em>
@@ -1156,6 +1219,19 @@ function Open({ pot, busy, run, say, go }: Props) {
             </a>
           </p>
         </Sheet>
+      ) : null}
+
+      {sheet === 'agent' && proposer ? (
+        <AgentSheet
+          pot={pot}
+          proposer={proposer}
+          busy={busy}
+          run={run}
+          say={say}
+          rule={rule(pot)}
+          onClose={() => setSheet(null)}
+          onShow={showRequest}
+        />
       ) : null}
 
       {sheet === 'delete' ? (

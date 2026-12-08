@@ -19,6 +19,8 @@ type Env = {
   // Which Claude model reads requests, when a key is set.
   POT_MODEL?: string
   POT_ORIGIN?: string
+  // Binds the paid demo's challenges. Without it the demo is off.
+  MPP_SECRET_KEY?: string
 }
 
 export class PotStore extends DurableObject<Env> {
@@ -43,7 +45,7 @@ export class PotStore extends DurableObject<Env> {
             brain: env.ANTHROPIC_API_KEY ? claude(env.ANTHROPIC_API_KEY, env.POT_MODEL) : undefined,
           }
         : undefined
-    this.app = new Hono().route('/api', createApi(db, { bot }))
+    this.app = new Hono().route('/api', createApi(db, { bot, mppSecret: env.MPP_SECRET_KEY }))
   }
 
   override fetch(request: Request) {

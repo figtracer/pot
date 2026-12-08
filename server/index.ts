@@ -34,7 +34,8 @@ const bot =
       }
     : undefined
 
-app.route('/api', createApi(db, { bot }))
+// The paid demo for agents runs when its secret is in the environment.
+app.route('/api', createApi(db, { bot, mppSecret: process.env.MPP_SECRET_KEY }))
 
 // The same process serves the built web client when it exists.
 if (existsSync('web/dist')) {
