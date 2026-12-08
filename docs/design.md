@@ -127,6 +127,68 @@ from. mppx keeps its record of each payment in the pot's SQLite store, so one
 payment buys one fortune across restarts. The secret that binds its challenges
 is `MPP_SECRET_KEY`; without it the route answers 503.
 
+## Paid services
+
+An agent's budget pays anything that takes a Tempo payment: an address, an MPP
+charge, or a service that pays through the Tempo CLI. The pot is the payer in
+each case, Tempo applies the agent key's limit, and no member signs.
+
+**The Tempo CLI.** `pot-agent tempo` makes a Tempo CLI home for one pot at
+`~/.pot-agent/tempo/<potId>/`. Its wallet store
+(`.tempo/wallet/store.json`, mode 0600) names the pot's address as the
+account and the agent's budget key as its one access key, with the pot's chain
+id, the key's expiry and its limit. A `tempo` script beside it runs the real
+CLI with `HOME` set to that folder. So `tempo request`, and every tool that
+calls it, pays from the pot, and the user's own Tempo wallet is not read or
+changed. A one-time key from an ask is not in that store: the script pays with
+the budget key only.
+
+**Glue.** [Glue](https://glue.figtracer.com) sells native gas on other chains
+for Tempo stablecoins. `POST https://glue.figtracer.com/api/refuel` takes
+`{ sender, recipient, chainId, amount, token }` and an `Idempotency-Key`
+header, and answers 402 with an MPP `tempo.charge` challenge. It is on Tempo
+mainnet only and accepts OUSD, USDC.e and pathUSD, so a mainnet OUSD budget
+pays it with no swap. The agent calls it with its pot's `tempo` script:
+
+```sh
+~/.pot-agent/tempo/<potId>/tempo request --network mainnet --payment-intent charge \
+  --payment-token <OUSD> --max-spend 0.40 -X POST -H 'Idempotency-Key: <key>' \
+  --json '{"sender":"<pot>","recipient":"<0x on Base>","chainId":8453,"amount":"0.30","token":"<OUSD>"}' \
+  https://glue.figtracer.com/api/refuel
+```
+
+The answer has the order: `status` (`swap_pending`, then `submitted` or
+`paid`), `relayAmount`, an `executionReserve` of 0.01 that comes back less
+fees once the order is done (in OUSD, USDC.e or USDT0), `expectedEth`,
+`minimumEth` and a `statusUrl`. `GET` on the `statusUrl` turns `success`, or
+`refund`, `fallback` or `failure`. The same key and the same body return the
+recorded order without a second charge, so a lost answer is retried with the
+same key, never a new one. A new key is a second order.
+
+**Fission.** [Fission](https://github.com/figtracer/fission) pays its jobs
+through the Tempo CLI that `FISSION_TEMPO` names, so
+`export FISSION_TEMPO=~/.pot-agent/tempo/<potId>/tempo` makes it pay from the
+pot. Its providers set the currency: Judge0 charges USDC.e (0.006 per job on
+December 8, 2026). An agent key has one limit, and Tempo gives a token with no
+limit a limit of zero, so an OUSD budget cannot pay Judge0. A swap does not
+help: Tempo's exchange counts the swap against the limit of the token it
+sells, and the new USDC.e still has no limit. What works with no code change
+is a second budget in USDC.e, paired as a second agent with its own
+`POT_AGENT_DIR`, and Fission pointed at that agent's `tempo` script. Giving
+one key limits in several currencies is not built.
+
+**On mainnet.** The first run with real money was on December 8, 2026, on a
+2-of-2 pot (`h8mug2jjkp`) whose members approved from two keys on one machine.
+The pot was funded with 2.00 OUSD. The members gave an agent $1 a day in OUSD
+for 7 days (approval fee $0.000541). The agent paid Glue 0.30 OUSD from the pot
+with the Tempo CLI (Tempo tx `0x1faee97f…bd38`), and Glue delivered about
+0.000191 ETH on Base (Base tx `0xa966eac6…b51f`, status `success`). The budget
+showed $0.69 left. The agent asked for $0.50 once, both members approved (fee
+$0.000213), and the one-time key became active without spending. The members
+then sent the rest, 1.708425 OUSD, back to the funder (`0xa9520952…df5b`).
+`film/crossover.ts` records this flow, and `spike/mainnet-pot.ts` and
+`spike/pot-pay.ts` make, read and empty such a pot from the command line.
+
 ## Layout
 
 - `server/` is the mailbox: `app.ts` holds the API, `chain.ts` every call to
@@ -258,13 +320,17 @@ member next looks at the pot.
 6. **Budgets.** Done: a pot gives an agent an access key with a spending limit
    and a period, the agent asks for more with one-time keys, and the members
    revoke it. Not done: call scopes, so a key can call only some contracts.
-7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
-   scheduled for December 8, 2026. Done: each pot has a network, and the server
-   opens mainnet pots once the upgrade is live. Not done: a transaction of a pot
-   on mainnet, which cannot run before the upgrade, and real purchases.
+7. **Mainnet.** Done: configurable accounts went live on mainnet with the T14
+   upgrade on December 8, 2026, and `pot.figtracer.com` opens new pots there.
+   A pot on mainnet was funded, gave an agent a budget, paid Glue and was
+   emptied (see [Paid services](#paid-services)). Not done: the bot's real
+   purchases.
 8. **Bounties.** A pot posts work with a price, anyone with the link claims it,
    and the members approve the payout. An earlier version had this; it was
    removed to keep one simple kind of pot, and it is in the git history.
+9. **More currencies per agent.** One agent key with limits in several
+   currencies, so one budget pays services that charge in different ones, such
+   as Fission's Judge0 in USDC.e.
 
 ## Networks
 
@@ -320,9 +386,10 @@ token that lasts a week. One chat has one pot.
 Text said to the bot goes to the Claude API. The bot reads only messages that
 are addressed to it: a command, a mention or a reply.
 
-Not built: real purchases. The paid services an agent can buy from take real
-money on mainnet, where configurable accounts arrive on December 8, 2026. Until
-then `request_purchase` pays a stand-in address and says so. For a pot on
+Not built: real purchases. Configurable accounts are live on mainnet since
+December 8, 2026, but `request_purchase` still pays a stand-in address and says
+so. An agent with a budget can buy real services (see
+[Paid services](#paid-services)); the bot cannot. For a pot on
 mainnet the bot refuses the purchase: real money sent to the stand-in address
 would be lost.
 

@@ -1,0 +1,53 @@
+# pot
+
+> Shared money on Tempo. A pot is one Tempo configurable account owned by a group: money moves only when enough members approve, and Tempo enforces the threshold. Members can give an AI agent a budget, an access key with a spending limit per day or week, so the agent pays by itself up to the limit and asks the members for more past it.
+
+Site: https://pot.figtracer.com
+API base: https://pot.figtracer.com/api
+Network: Tempo mainnet (chain ID 4217) for new pots since December 8, 2026. `/?demo` builds a testnet demo pot (chain ID 42431) with test money.
+Currencies: OUSD and USDC.e on mainnet; OUSD and alphaUSD on testnet. A payment pays its fee in the same currency.
+
+## How a pot works
+
+- One person opens a pot and sends the link. Each member joins with a passkey (Face ID, Touch ID or a security key). Closing the lobby derives the pot's address; nothing is sent to the chain until the first payment.
+- Anyone can send money to the pot's address. On a real pot, Add money opens Tempo Wallet with the address, amount and currency.
+- A member asks to pay someone. Each member's device rebuilds the call from what the screen shows and signs only if it matches the server's request byte for byte. When the approvals reach the threshold, the server submits one transaction that carries them.
+- The server is a mailbox. It cannot approve or move money. It can only make requests the members then see.
+
+## Agent budgets
+
+An agent budget is an access key on the pot's Tempo account keychain (`authorizeKey`), approved by the members like a payment. It has one limit `{ token, amount, period }` and an expiry. Tempo refuses any spend past the limit (`SpendingLimitExceeded`), fees included, and a token the limit does not list has a limit of zero. An access key cannot change the pot's owners or keys.
+
+- Pair: a member makes a pairing link on the pot's page (valid 30 minutes, used once). The agent answers it with its key; the members approve the budget and compare the key's short form, such as `key …edca`.
+- Pay: the agent signs for the pot with its key. No member approves each payment.
+- Ask: past the limit, the agent asks for a one-time amount (at most ten times its budget) with a reason of 1 to 120 characters. Members approve on their phones, from the pot's link in Telegram or WhatsApp. An approved ask makes a one-time key that lasts 24 hours.
+- Revoke: any member can request it; it lands at the threshold and voids every open ask of that agent.
+
+The agent tool is `pot-agent` (`pair`, `status`, `pay`, `fetch`, `ask`, `tempo`). Its keys stay in `~/.pot-agent/` (mode 0600). It is not on npm yet. The skill text is in the Pot repository at `agent/SKILL.md`.
+
+Agent routes (each request carries a proof: the agent signs `keccak256("Pot sign-in v1: " || challenge)` with its secp256k1 key, challenge from `POST /api/challenge`):
+
+- `POST /api/agents/pair`: answer a pairing code with the agent's key.
+- `POST /api/agents/status`: the budget, what is left, when it renews, one-time keys and open asks.
+- `POST /api/agents/ask`: ask the members for a one-time amount.
+
+## Paying other services from a pot
+
+- MPP: `pot-agent fetch <url>` pays an HTTP 402 MPP challenge from the pot and sends the request again.
+- Tempo CLI: `pot-agent tempo` writes a Tempo CLI home whose wallet is the pot and whose one access key is the agent's budget key, plus a `tempo` script that runs the CLI with that home. Every tool that pays through `tempo request` then pays from the pot. The user's own Tempo wallet is not touched.
+- [Glue](https://glue.figtracer.com/llms.txt): native gas on Base, Ethereum, Arbitrum, Optimism, Robinhood or Tron for OUSD, USDC.e or pathUSD on Tempo mainnet. Call `POST https://glue.figtracer.com/api/refuel` with the pot's `tempo` script, body `{"sender":"<pot>","recipient":"<0x>","chainId":8453,"amount":"0.30","token":"<OUSD>"}` and a fixed `Idempotency-Key`. Poll the answer's `statusUrl` until `success`. Retry a lost answer with the same key and body: it returns the recorded order and does not charge again. A new key is a new order.
+- [Fission](https://github.com/figtracer/fission): set `FISSION_TEMPO` to the pot's `tempo` script. Judge0 charges USDC.e, so the agent needs a budget in USDC.e (pair a second agent with its own `POT_AGENT_DIR`). An OUSD budget cannot pay it, and a swap does not help, because the swap counts against the token it sells.
+
+Proven on mainnet on December 8, 2026: a 2-of-2 pot funded with 2.00 OUSD gave an agent $1 a day, the agent paid Glue 0.30 OUSD and about 0.000191 ETH landed on Base, the agent asked for $0.50 once and both members approved, and the rest went back to the funder.
+
+## Rules for agents
+
+- Never get around a refusal: no splitting a payment to pass the limit, no new keys, no other accounts. The limit is the members' decision.
+- Ask once, with an honest reason. If the members turn it down, do not ask again for the same thing.
+- Never print, copy or send the key files.
+- Every payment is visible to the members.
+
+## More
+
+- [Design](https://github.com/figtracer/pot/blob/main/docs/design.md): flows, Tempo's rules, agent budgets, paid services, member tokens.
+- Telegram: the Pot bot puts a pot in a group chat. It holds no key; its requests need the same approvals.
