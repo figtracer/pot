@@ -39,6 +39,10 @@ than is left.
 - `bunx pot-agent fetch <url> [-X POST] [-d <body>]` calls a paid API. If the
   API answers 402 with a payment challenge, the tool pays it from the pot and
   sends the request again.
+- `bunx pot-agent tempo` makes a `tempo` script that runs the Tempo CLI with the
+  pot as its wallet and this agent's budget key as its one key. A tool that pays
+  through the Tempo CLI, such as Fission (`export FISSION_TEMPO=<script>`), then
+  spends from the pot. The user's own Tempo wallet is not touched.
 
 The fee of each payment comes from the same budget. It is less than a cent.
 

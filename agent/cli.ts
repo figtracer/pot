@@ -7,15 +7,24 @@
 //   pot-agent pay <to> <amount> [--token <address>] [--memo <text>]
 //   pot-agent ask <amount> --reason <text> [--wait]
 //   pot-agent fetch <url> [-X <method>] [-d <body>]
+//   pot-agent tempo
 //
 // Every command takes --server <url>, --pot <id> and --json. The keys live in
 // ~/.pot-agent/<pot id>.json, or under $POT_AGENT_DIR, readable by the user
 // alone. The tool never prints a key.
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { formatUnits } from 'viem'
+import { dirname, join } from 'node:path'
+import { formatUnits, parseUnits } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cash, current, fingerprint, left, per } from '../shared/agents'
 import { currencyOf, decimals } from '../shared/money'
@@ -33,6 +42,9 @@ import {
 } from './lib'
 
 const DEFAULT_SERVER = 'https://pot.figtracer.com'
+
+/** Pot runs on Tempo's testnet, Moderato. */
+const TESTNET = 42431
 
 /** How often a command that waits looks at the pot. The page of a pot looks as often. */
 const POLL_MS = 3000
@@ -298,18 +310,83 @@ async function fetchCommand() {
   }
 }
 
+/**
+ * Makes a separate home for the Tempo CLI whose wallet is the pot and whose one key is the
+ * agent's budget key, and a small `tempo` script that runs the real CLI in it. A tool that pays
+ * through the Tempo CLI, such as Fission with FISSION_TEMPO, then spends from the pot, and
+ * Tempo holds it to the budget. The user's own Tempo wallet is not touched.
+ */
+async function tempoCommand() {
+  const wallet = load()
+  const s = await status(serverOf(wallet), wallet.key)
+  if (s.status !== 'active') fail('The members have not approved the budget yet.')
+  const real = process.env.TEMPO_BIN ?? join(homedir(), '.tempo', 'bin', 'tempo')
+  if (!existsSync(real)) fail(`The Tempo CLI is not at ${real}. Install it, or set TEMPO_BIN.`)
+  const home = join(dir, 'tempo', wallet.pot.id)
+  mkdirSync(join(home, '.tempo', 'wallet'), { recursive: true, mode: 0o700 })
+  chmodSync(home, 0o700)
+  // The CLI finds its extensions, such as `tempo request`, next to itself in ~/.tempo/bin.
+  const bin = join(home, '.tempo', 'bin')
+  if (!existsSync(bin)) symlinkSync(dirname(real), bin)
+  const address = privateKeyToAccount(wallet.key).address
+  const store = join(home, '.tempo', 'wallet', 'store.json')
+  writeFileSync(
+    store,
+    JSON.stringify({
+      'tempo-cli.store': {
+        state: {
+          accounts: [{ address: wallet.pot.address }],
+          activeAccount: 0,
+          accessKeys: [
+            {
+              address,
+              access: wallet.pot.address,
+              chainId: TESTNET,
+              expiry: s.expiry,
+              keyType: 'secp256k1',
+              privateKey: wallet.key,
+              limits: [
+                {
+                  token: wallet.token,
+                  limit: parseUnits(s.amount, decimals).toString(),
+                  period: s.period,
+                },
+              ],
+            },
+          ],
+          chainId: TESTNET,
+        },
+        version: 0,
+      },
+    }),
+    { mode: 0o600 },
+  )
+  chmodSync(store, 0o600)
+  const script = join(home, 'tempo')
+  writeFileSync(script, `#!/bin/sh\nHOME='${home}' exec '${join(bin, 'tempo')}' "$@"\n`, {
+    mode: 0o700,
+  })
+  chmodSync(script, 0o700)
+  out({ pot: wallet.pot, key: address, tempo: script, network: 'testnet' }, [
+    `The Tempo CLI at ${script} pays from "${wallet.pot.name}" with this agent's budget: ${budgetLine(s)}.`,
+    `Use it with --network testnet, for example: ${script} request --network testnet <url>`,
+    `For Fission: export FISSION_TEMPO=${script}`,
+  ])
+}
+
 const commands: Record<string, () => Promise<void>> = {
   pair: pairCommand,
   status: statusCommand,
   pay: payCommand,
   ask: askCommand,
   fetch: fetchCommand,
+  tempo: tempoCommand,
 }
 
 const run = commands[words[0] ?? '']
 if (!run)
   fail(
-    'Commands: pair <link>, status, pay <to> <amount>, ask <amount> --reason <text>, fetch <url>. Flags: --server <url>, --pot <id>, --json, --wait.',
+    'Commands: pair <link>, status, pay <to> <amount>, ask <amount> --reason <text>, fetch <url>, tempo. Flags: --server <url>, --pot <id>, --json, --wait.',
   )
 try {
   await run()

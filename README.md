@@ -140,7 +140,13 @@ pot-agent status                          what is left now, and when it renews
 pot-agent pay <address> 1.25              pays from the pot
 pot-agent fetch <url>                     pays an HTTP 402 challenge (MPP) from the pot
 pot-agent ask 20 --reason "rent a GPU"    asks the pot for more, once
+pot-agent tempo                           a Tempo CLI that pays from the pot, for Fission
 ```
+
+`pot-agent tempo` writes a separate home for the Tempo CLI whose wallet is the
+pot and whose one key is the agent's budget key, and a `tempo` script that runs
+the real CLI there. `tempo request`, and so Fission with `FISSION_TEMPO` set to
+that script, then pays from the pot, held to the same budget.
 
 An ask is a request too, and it shows in the pot's chat. It authorizes a fresh
 key for that amount once, for 24 hours, and leaves the budget as it is.
