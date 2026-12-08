@@ -4,9 +4,10 @@
 // The bot holds no key. All it can do with money is ask: a request it makes
 // still needs the members' approval on their own devices.
 
+import { fingerprint, isAgentKind } from '../shared/agents'
 import { currencies, currenciesOn, currencyOf } from '../shared/money'
 import { explorer } from '../shared/network'
-import type { PayDetail, Pot, Proposal } from '../shared/types'
+import type { PayDetail, Pot, Proposal, RevokeDetail } from '../shared/types'
 import type { Db } from './app'
 import type { Brain, ToolSpec } from './brain'
 import { describe, money, SHOP } from './card'
@@ -231,6 +232,8 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
     const note = [
       proposal.kind === 'pay' && detail.memo ? escape(detail.memo) : '',
       proposal.kind === 'pay' && detail.asker ? `asked by ${escape(detail.asker)}` : '',
+      // The member compares this with the key that the agent printed.
+      isAgentKind(proposal.kind) ? fingerprint((proposal.detail as RevokeDetail).key) : '',
     ].filter(Boolean)
     if (note.length) lines.push(note.join(' · '))
 
@@ -247,7 +250,7 @@ export function createBot(db: Db, options: BotOptions, core: Core) {
       }
     }
     if (proposal.status === 'sent') {
-      lines.push(`Paid. Approved by ${names.join(', ')}.`)
+      lines.push(`${proposal.kind === 'pay' ? 'Paid' : 'Done'}. Approved by ${names.join(', ')}.`)
       if (proposal.kind === 'pay' && detail.to.toLowerCase() === SHOP.toLowerCase())
         lines.push('<i>Test network: the money moved, but nothing real was bought.</i>')
       const buttons = proposal.txHash

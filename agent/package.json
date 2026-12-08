@@ -1,0 +1,22 @@
+{
+  "name": "pot-agent",
+  "version": "0.1.0",
+  "description": "Spend from a Pot within the budget its members gave, and ask them for more.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "pot-agent": "dist/pot-agent.js"
+  },
+  "files": [
+    "dist",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "build": "bun build ./cli.ts --target=bun --outfile dist/pot-agent.js --external viem --external mppx",
+    "prepublishOnly": "bun run build"
+  },
+  "dependencies": {
+    "mppx": "0.22.8",
+    "viem": "^2.58.8"
+  }
+}

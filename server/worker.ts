@@ -22,6 +22,8 @@ type Env = {
   POT_ORIGIN?: string
   // The network of a new pot: `testnet` or `mainnet`. Default testnet.
   POT_NETWORK?: string
+  // Binds the paid demo's challenges. Without it the demo is off.
+  MPP_SECRET_KEY?: string
 }
 
 export class PotStore extends DurableObject<Env> {
@@ -47,7 +49,10 @@ export class PotStore extends DurableObject<Env> {
           }
         : undefined
     const network = isNetwork(env.POT_NETWORK) ? env.POT_NETWORK : undefined
-    this.app = new Hono().route('/api', createApi(db, { bot, network }))
+    this.app = new Hono().route(
+      '/api',
+      createApi(db, { bot, network, mppSecret: env.MPP_SECRET_KEY }),
+    )
   }
 
   override fetch(request: Request) {

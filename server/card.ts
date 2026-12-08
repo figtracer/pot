@@ -1,6 +1,7 @@
 // The preview a chat app shows when a pot's link is pasted in it: a title, a
 // line of text and a picture. A link to one request previews that request.
 
+import { describeAgent, isAgentKind } from '../shared/agents'
 import { currencyOf } from '../shared/money'
 import type { Address, ConfigDetail, PayDetail, Pot, Proposal } from '../shared/types'
 
@@ -14,6 +15,7 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
 /** What a proposal does, in plain words: "Pay $20.00 OUSD to Bruno". */
 export function describe(pot: Pot, proposal: Proposal) {
+  if (isAgentKind(proposal.kind)) return describeAgent(proposal)
   if (proposal.kind !== 'pay') return (proposal.detail as ConfigDetail).summary
   const detail = proposal.detail as PayDetail
   // Only an active member has a name here. A person who only asked to join picks their own
@@ -44,7 +46,9 @@ export function cardOf(pot: Pot, requestId?: string | null): Card {
       request.status === 'open'
         ? `${weightOf(pot, request)} of ${pot.threshold} approved. Tap to approve.`
         : request.status === 'sent'
-          ? 'Paid.'
+          ? request.kind === 'pay'
+            ? 'Paid.'
+            : 'Done.'
           : request.status === 'void'
             ? 'Cancelled.'
             : 'Failed.'

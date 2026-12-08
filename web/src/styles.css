@@ -1401,6 +1401,50 @@ a.chip {
   word-break: normal;
 }
 
+/* A command or a text to give an agent. A press copies it. */
+.code {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.code:hover {
+  border-color: var(--ink);
+}
+
+.code-text {
+  max-height: 9.5em;
+  overflow-y: auto;
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+/* The sheet waits for the agent: the line breathes so the wait reads as live. */
+.waiting {
+  animation: waiting 1.6s ease-in-out infinite;
+}
+
+@keyframes waiting {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.agents-add {
+  align-self: flex-start;
+}
+
+/* An agent's lines wrap: the short form of its key is at the end, and a member compares it. */
+.agents .item-main em {
+  white-space: normal;
+}
+
 /* Said once after a press: it rises from the box's top edge and fades. */
 .address-copied {
   position: absolute;

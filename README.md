@@ -38,6 +38,10 @@ approve it. No seed phrase, no hardware wallet and no contract.
 - Anyone can add money. **Add money** opens Tempo Wallet with the amount, the
   currency and the pot's address, or you send to the address yourself. Only the
   solo demo pot gets free test money.
+- An AI agent can get a budget from a pot, such as $5 a day for 30 days. Up to
+  the budget it pays by itself, and Tempo refuses it past the limit. For more
+  it asks the pot, and the members approve on their phones. Any member can
+  revoke it. See [Agent budgets](#agent-budgets).
 - A pot can live in a Telegram chat. The chat sees every request, and anyone
   there can ask the bot in plain words to pay someone. The bot holds no key: it
   can only ask, and the members still approve on their own devices.
@@ -130,6 +134,54 @@ curl -X POST https://your.host/api/telegram/setup -H "x-pot-secret: $TELEGRAM_SE
 On the test network a purchase pays a stand-in address and the chat is told that
 nothing real was bought. For a pot on mainnet the bot refuses to buy.
 
+## Agent budgets
+
+A member presses **Give an agent a budget** on the pot's page and sets the
+amount, a day or a week, the currency and how long it lasts: 7, 30 or 90 days.
+The page shows a pairing link, a command for the agent and a paragraph to paste
+into it:
+
+```sh
+bunx pot-agent pair https://pot.figtracer.com/agents/pair/<code>
+```
+
+The agent's tool makes a key, and the budget becomes an ordinary request with
+the member's numbers and the agent's key. The page and the tool both show the
+key's short form, such as `key …3f2a`, so the members can compare them before
+they approve. Once it lands, the agent spends by itself:
+
+```text
+pot-agent status                          what is left now, and when it renews
+pot-agent pay <address> 1.25              pays from the pot
+pot-agent fetch <url>                     pays an HTTP 402 challenge (MPP) from the pot
+pot-agent ask 20 --reason "rent a GPU"    asks the pot for more, once
+pot-agent tempo                           a Tempo CLI that pays from the pot, for Fission
+```
+
+`pot-agent tempo` writes a separate home for the Tempo CLI whose wallet is the
+pot and whose one key is the agent's budget key, and a `tempo` script that runs
+the real CLI there. `tempo request`, and so Fission with `FISSION_TEMPO` set to
+that script, then pays from the pot, held to the same budget. The tool follows
+the pot's network: for a mainnet pot it writes chain 4217 and says to use
+`--network mainnet`.
+
+An ask is a request too, and it shows in the pot's chat. It authorizes a fresh
+key for that amount once, for 24 hours, and leaves the budget as it is.
+**Revoke** ends every key of the agent for good.
+
+The tool lives in [`agent/`](agent/), and [`agent/SKILL.md`](agent/SKILL.md)
+tells an AI agent how to use it. Until the package is published, run it as
+`bun agent/cli.ts` from this repository. It keeps its keys in `~/.pot-agent/`,
+readable by its user alone, or under `$POT_AGENT_DIR`.
+
+`GET /api/demo/fortune` is a paid route to try the loop on testnet: a fortune
+for $0.10 of OUSD over the Machine Payments Protocol. It runs when the server
+has a secret for its challenges:
+
+```sh
+bunx wrangler secret put MPP_SECRET_KEY   # at least 32 random bytes: openssl rand -base64 32
+```
+
 ## Recording the films
 
 `film/` holds the scripts that record the demo films. They drive the real app in
@@ -143,7 +195,11 @@ EXPLORER=1 bun film/record.ts https://your.host out/desktop film/desktop.ts
 out/encode out/desktop out/pot-demo.mp4 60 5
 MOBILE=1 bun film/record.ts https://your.host out/chat film/chat.ts
 out/encode out/chat out/pot-chat.mp4 60 5
+POT_AGENT_DIR=out/agent-keys bun film/record.ts http://localhost:8860/?demo out/agents film/agents.ts
 ```
+
+`film/agents.ts` runs the agent's tool beside the browser, against a local
+server on port 8860 that has an `MPP_SECRET_KEY`.
 
 `PASSKEYS=1` gives the headless browser a virtual authenticator, so the app makes and
 uses real passkeys there. `film/passkey.ts` is not a film: it is a check that a passkey
@@ -183,6 +239,9 @@ a payment. A new person asks to join from the invite link.
 | Refuse or delay a proposal | Yes |
 | Ask to pay, cancel a request, repaint, turn down a request to join or move the pot's chat, in a member's name | Yes |
 | Turn a member's sign-in into an approval | No |
+| Give an agent a budget, a larger limit or more time without the members' approval | No |
+| Spend from an agent's budget | No |
+| Put a key of its choice in an agent's budget request | Yes |
 | See each pot's members, balances and payments | Yes |
 | Lose the configuration of a pot that never transacted | Yes |
 | Hold test money, in a key of its own, and give it to demo pots | Yes |
@@ -196,6 +255,11 @@ signs a hash that the device makes itself from the server's challenge, so the
 server cannot pass a transaction as a sign-in. The server makes the tokens and
 stores them, so they keep outsiders out and do not bind the server. Nothing
 lists the pots of a key without that signature.
+
+An agent's budget names the agent's key, and the server keeps the pairing code,
+so a server could pair a key of its own. The request shows the key's short form,
+and the agent's tool prints the same, so the members compare the two before
+they approve. Past the budget, Tempo refuses the key whatever the server says.
 
 A pot that has sent one transaction can be rebuilt from chain events without
 the server. Before that, the saved configuration is the only record. See
@@ -214,6 +278,13 @@ the server. Before that, the saved configuration is the only record. See
 | The 3D pot: crack, break, pay out and repair, desktop and phone size, headless at 60 fps | Yes |
 | Passkeys from a virtual authenticator in a headless browser: make one, approve, pay | Yes |
 | The same passkey signs in for its token at the first request, for one that its browser lost, and for one that the server refuses | Yes |
+| An agent's whole budget on testnet: pairing, approval, payments within the limit, Tempo's refusal past it, a paid fortune over MPP, an ask for more, a revoke (server and agent tool) | Yes |
+| The same budget against the Worker, under `wrangler dev` | Yes |
+| A pairing link used twice, too late or unknown, a proof by another key, a member's token in place of an agent's proof, and an agent that tries a member's action, are refused | Yes |
+| A device refuses a request for an agent key whose key, currency, amount, period or expiry differs from what it shows | Yes |
+| The agents film: give a budget, pair the tool, approve, pay, see what is left drop, ask and approve, desktop and phone size | Yes |
+| An agent's ask in a Telegram chat | No |
+| Agent budgets with real paid services on mainnet | No |
 | Passkeys on a real device (Face ID, Touch ID, security key) | No |
 | The 3D pot on a real phone, and how the sounds sound | No |
 | Two people on two devices at the same time | No |

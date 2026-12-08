@@ -6,12 +6,25 @@
 // three calls in `Db`: Bun's in `index.ts`, a Durable Object's in `worker.ts`.
 
 import { type Context, Hono, type Next } from 'hono'
-import { getAddress, isAddress, isAddressEqual, toHex, zeroAddress } from 'viem'
-import { currenciesOn, isGlaze } from '../shared/money'
+import {
+  formatUnits,
+  getAddress,
+  isAddress,
+  isAddressEqual,
+  parseUnits,
+  toHex,
+  zeroAddress,
+} from 'viem'
+import { privateKeyToAddress } from 'viem/accounts'
+import { cash, DAY, durations, periods } from '../shared/agents'
+import { currenciesOn, decimals, isGlaze } from '../shared/money'
 import { isNetwork, type Network } from '../shared/network'
 import { signInHash } from '../shared/signin'
 import type {
   Address,
+  Agent,
+  BoostDetail,
+  BudgetDetail,
   ConfigDetail,
   Member,
   NewMember,
@@ -20,10 +33,12 @@ import type {
   Pot,
   Proposal,
   Receipt,
+  RevokeDetail,
 } from '../shared/types'
 import { type BotOptions, createBot } from './bot'
 import { cardOf } from './card'
 import * as chain from './chain'
+import { fortuneTeller } from './mpp'
 import { escape } from './telegram'
 
 /** The SQLite calls the API needs. Parameters bind to `?` in order. */
@@ -69,6 +84,16 @@ export const schema = `
     proposal_id TEXT NOT NULL, address TEXT NOT NULL, signature TEXT NOT NULL,
     PRIMARY KEY (proposal_id, address)
   );
+  CREATE TABLE IF NOT EXISTS agents (
+    id TEXT PRIMARY KEY, pot_id TEXT NOT NULL, kind TEXT NOT NULL, parent TEXT,
+    name TEXT NOT NULL, key TEXT, status TEXT NOT NULL, token TEXT NOT NULL, amount TEXT NOT NULL,
+    period INTEGER NOT NULL, days INTEGER NOT NULL, expiry INTEGER, code TEXT, reason TEXT,
+    by TEXT NOT NULL, proposal_id TEXT, created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS agents_pot ON agents (pot_id);
+  CREATE INDEX IF NOT EXISTS agents_key ON agents (key);
+  CREATE UNIQUE INDEX IF NOT EXISTS agents_code ON agents (code);
+  CREATE TABLE IF NOT EXISTS mpp_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires INTEGER);
 `
 
 type PotRow = {
@@ -103,11 +128,35 @@ type ProposalRow = {
   error: string | null
   created_at: number
 }
+/**
+ * An agent of a pot, or one of its boosts. A budget row is the agent: `by` is the member who
+ * made its pairing link, and `code` that link's secret until the agent pairs. A boost row has
+ * the agent as its `parent` and the agent's own key as its `by`.
+ */
+type AgentRow = {
+  id: string
+  pot_id: string
+  kind: 'budget' | 'boost'
+  parent: string | null
+  name: string
+  key: Address | null
+  status: Agent['status']
+  token: Address
+  amount: string
+  period: number
+  days: number
+  expiry: number | null
+  code: string | null
+  reason: string | null
+  by: Address
+  proposal_id: string | null
+  created_at: number
+}
 
 class Refusal extends Error {
   constructor(
     message: string,
-    public status: 400 | 403 | 404 | 409 | 413 | 429 = 400,
+    public status: 400 | 403 | 404 | 409 | 413 | 429 | 503 = 400,
     /**
      * What the web client can act on. `token` means: prove the key, then send this again.
      * `taken` means: the key has a place in the pot already, and a proof of the key takes it.
@@ -169,6 +218,35 @@ const MAX_OPEN = 40
 /** How many addresses under one credential id a sign-in checks. A passkey has one. */
 const MAX_SIGN_IN_KEYS = 16
 
+/** How long a pairing link can be answered. The member who made it waits at the screen. */
+const PAIRING_MS = 30 * 60_000
+
+/** How many agents a pot can have that are not revoked, so its view stays small. */
+const MAX_AGENTS = 8
+
+/** How long a boost key lasts, in seconds. It is for one need, not a second budget. */
+const BOOST_SECONDS = DAY
+
+/** How many times its budget an agent can ask for at once. */
+const ASK_FACTOR = 10n
+
+/** How many asks of one agent can wait for the members at one time. */
+const MAX_ASKS = 3
+
+/** A signature of a secp256k1 key: r, s and v. An agent's key is of this type. */
+const SECP256K1_SIGNATURE = /^0x[0-9a-f]{130}$/i
+
+/**
+ * An amount of dollars as a request sends it: text with at most six decimals, such as "12.50".
+ * Text is exact, where a number in JSON could lose a cent.
+ */
+function amountOf(value: unknown) {
+  if (typeof value !== 'string') throw new Refusal('Send the amount as text, such as "12.50".')
+  if (!/^\d{1,9}(\.\d{1,6})?$/.test(value) || Number(value) <= 0)
+    throw new Refusal('Enter an amount such as 12.50.')
+  return value
+}
+
 /** What the routes share: the JSON object that a request carried. */
 type Env = { Variables: { body: Record<string, any> } }
 
@@ -214,6 +292,8 @@ export function createApi(
     live?: typeof chain.live
     /** How long to wait before a submission is tried again. Default 4 seconds. */
     retryMs?: number
+    /** The secret that binds the paid demo's challenges. Without it the demo is off. */
+    mppSecret?: string
   } = {},
 ) {
   // Stores made before pots had a colour or a network, or members a token, gain the column
@@ -285,8 +365,102 @@ export function createApi(
     return value
   }
 
+  // What an agent's key can still spend changes only when it pays, so a short cache is enough.
+  type Limit = Awaited<ReturnType<typeof chain.remaining>>
+  const limits = new Map<string, { at: number; value: Limit | null }>()
+  async function limitOf(network: Network, address: Address, key: Address, token: Address) {
+    const hit = limits.get(key)
+    if (hit && Date.now() - hit.at < 2500) return hit.value
+    const value = await chain
+      .remaining(network, address, key, token)
+      .catch(() => hit?.value ?? null)
+    limits.set(key, { at: Date.now(), value })
+    return value
+  }
+
+  /**
+   * Brings the agents of a pot in line with their requests. The requests are the record: an
+   * agent is active once its budget lands, refused once its request is cancelled, voided or
+   * failed, and revoked once a revoke of its key lands. Every way that a request closes passes
+   * here before anyone reads the agents.
+   */
+  function syncAgents(potId: string) {
+    // A pairing link that ran out can no longer be answered, so its row is of no use.
+    db.run(
+      "DELETE FROM agents WHERE pot_id = ? AND status = 'pairing' AND created_at < ?",
+      potId,
+      Date.now() - PAIRING_MS,
+    )
+    db.run(
+      `UPDATE agents SET status = 'active' WHERE pot_id = ? AND status = 'asked'
+         AND proposal_id IN (SELECT id FROM proposals WHERE status = 'sent')`,
+      potId,
+    )
+    db.run(
+      `UPDATE agents SET status = 'refused' WHERE pot_id = ? AND status = 'asked'
+         AND proposal_id IN (SELECT id FROM proposals WHERE status IN ('void', 'failed'))`,
+      potId,
+    )
+    db.run(
+      `UPDATE agents SET status = 'revoked' WHERE pot_id = ? AND status = 'active'
+         AND key IN (SELECT json_extract(detail, '$.key') FROM proposals
+                     WHERE pot_id = ? AND kind = 'revoke' AND status = 'sent')`,
+      potId,
+      potId,
+    )
+  }
+
+  const seconds = () => Math.floor(Date.now() / 1000)
+
+  /** Whether a key of an agent can sign on Tempo now: active and not past its expiry. */
+  const live = (row: AgentRow) => row.status === 'active' && (row.expiry ?? 0) > seconds()
+
+  /** The agents of a pot as a view shows them, with what each key has left on Tempo. */
+  async function agentsOf(pot: PotRow, rows: AgentRow[]): Promise<Agent[]> {
+    const left = (row: AgentRow) =>
+      pot.address && row.key && live(row)
+        ? limitOf(pot.network, pot.address, row.key, row.token)
+        : Promise.resolve(null)
+    return Promise.all(
+      rows.map(async (agent) => {
+        // A boost shows while the members can still approve it, and while its key can sign.
+        const boosts = (
+          db.all(
+            "SELECT * FROM agents WHERE parent = ? AND kind = 'boost' ORDER BY created_at, rowid",
+            agent.id,
+          ) as AgentRow[]
+        ).filter((b) => b.status === 'asked' || live(b))
+        const [limit, ...boostLimits] = await Promise.all([left(agent), ...boosts.map(left)])
+        return {
+          id: agent.id,
+          name: agent.name,
+          key: agent.key,
+          status: agent.status,
+          token: agent.token,
+          amount: agent.amount,
+          period: agent.period,
+          expiry: agent.expiry,
+          remaining: limit?.remaining ?? null,
+          periodEnd: limit?.periodEnd ?? null,
+          proposalId: agent.proposal_id,
+          boosts: boosts.map((b, i) => ({
+            id: b.id,
+            key: b.key!,
+            amount: b.amount,
+            reason: b.reason ?? '',
+            status: b.status as Agent['boosts'][number]['status'],
+            remaining: boostLimits[i]?.remaining ?? null,
+            expiry: b.expiry!,
+            proposalId: b.proposal_id!,
+          })),
+        }
+      }),
+    )
+  }
+
   async function view(potId: string): Promise<Pot> {
     const row = potRow(potId)
+    syncAgents(potId)
     // Every open request shows, however old, so the members can always approve it. Of the
     // closed ones, the newest 40 are enough.
     const proposals = db.all(
@@ -297,7 +471,18 @@ export function createApi(
       potId,
       potId,
     ) as ProposalRow[]
-    const held = row.address ? await balancesOf(row.network, row.address) : null
+    const [held, agents] = await Promise.all([
+      row.address ? balancesOf(row.network, row.address) : null,
+      // The newest agents, refused ones aside: those never held a key.
+      agentsOf(
+        row,
+        db.all(
+          `SELECT * FROM agents WHERE pot_id = ? AND kind = 'budget' AND status != 'refused'
+             ORDER BY created_at DESC, rowid DESC LIMIT 12`,
+          potId,
+        ) as AgentRow[],
+      ),
+    ])
     const signed = new Map(proposals.map((p) => [p.id, approvalsOf(p.id)]))
     // A proposal that waits on Tempo is tried again as its members look at the pot. The tries
     // are in memory. After a restart there is no record of them, and then a proposal that has
@@ -353,6 +538,7 @@ export function createApi(
         error: p.error,
         createdAt: p.created_at,
       })),
+      agents: agents.reverse(),
     }
   }
 
@@ -514,6 +700,8 @@ export function createApi(
       }
     } finally {
       sending.delete(proposalId)
+      // A request for an agent's key that landed or failed changes the agent.
+      syncAgents(row.id)
     }
   }
 
@@ -681,6 +869,7 @@ export function createApi(
   api.use('/challenge', readBody)
   api.use('/tokens', readBody)
   api.use('/signin', readBody)
+  api.use('/agents/*', readBody)
 
   // Opens a lobby. The pot has no address until the lobby closes.
   api.post('/pots', async (c) => {
@@ -844,6 +1033,13 @@ export function createApi(
     const body = c.get('body')
     if (body.creatorToken !== row.creator_token)
       throw new Refusal('Only the person who opened the pot can delete it.', 403)
+    // A key that the members gave an agent keeps working on Tempo after the pot is gone from
+    // here, and money that reaches the address later would be the agent's alone to spend.
+    // A demo pot holds test money, so it can go with its agents.
+    syncAgents(row.id)
+    const keys = db.all('SELECT * FROM agents WHERE pot_id = ?', row.id) as AgentRow[]
+    if (!row.demo && keys.some(live))
+      throw new Refusal('An agent of this pot still holds a key. Revoke it first.', 409)
     if (row.address && !row.demo) {
       // Read the balance again, not from the short cache.
       balances.delete(row.address)
@@ -867,7 +1063,7 @@ export function createApi(
     const mine = '(SELECT id FROM proposals WHERE pot_id = ?)'
     db.run(`DELETE FROM approvals WHERE proposal_id IN ${mine}`, row.id)
     db.run(`DELETE FROM chat_posts WHERE proposal_id IN ${mine}`, row.id)
-    for (const table of ['proposals', 'members', 'chats'])
+    for (const table of ['proposals', 'members', 'chats', 'agents'])
       db.run(`DELETE FROM ${table} WHERE pot_id = ?`, row.id)
     db.run('DELETE FROM pots WHERE id = ?', row.id)
     return c.json({ ok: true })
@@ -949,12 +1145,6 @@ export function createApi(
       "SELECT kind, detail FROM proposals WHERE pot_id = ? AND status = 'open'",
       row.id,
     ) as Pick<ProposalRow, 'kind' | 'detail'>[]
-    // The view carries every open request, so a pot holds only so many of them.
-    if (open.length >= MAX_OPEN)
-      throw new Refusal(
-        `This pot has ${MAX_OPEN} open requests. Approve or cancel some of them first.`,
-        409,
-      )
 
     // Each field is checked here, before Tempo is asked, so a wrong request gets an answer
     // that names the field and not the one about the fee.
@@ -962,12 +1152,10 @@ export function createApi(
     let detail: PayDetail | ConfigDetail
     let prepare: () => Promise<string>
     if (body.kind === 'pay') {
-      const { to, amount } = body
+      const { to } = body
       if (typeof to !== 'string' || !isAddress(to))
         throw new Refusal('The recipient address is not valid.')
-      if (typeof amount !== 'string') throw new Refusal('Send the amount as text, such as "12.50".')
-      if (!/^\d{1,9}(\.\d{1,6})?$/.test(amount) || Number(amount) <= 0)
-        throw new Refusal('Enter an amount such as 12.50.')
+      const amount = amountOf(body.amount)
       const held = currenciesOn(row.network)
       const token = body.token ?? held[0]!.token
       if (typeof token !== 'string') throw new Refusal('The currency address is not valid.')
@@ -1032,7 +1220,30 @@ export function createApi(
       detail = { owners: next, threshold, summary }
       prepare = () => chain.prepareUpdate(row.network, address, saved, { owners: next, threshold })
     }
+    return lodge(row, by, kind, detail, prepare)
+  }
 
+  /**
+   * Stores one request that passed every check, with the transaction that `prepare` makes.
+   * Members, the bot and agents all ask through here.
+   */
+  async function lodge(
+    row: PotRow,
+    by: Address,
+    kind: Proposal['kind'],
+    detail: Proposal['detail'],
+    prepare: () => Promise<string>,
+  ) {
+    const open = db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM proposals WHERE pot_id = ? AND status = 'open'",
+      row.id,
+    )!
+    // The view carries every open request, so a pot holds only so many of them.
+    if (open.n >= MAX_OPEN)
+      throw new Refusal(
+        `This pot has ${MAX_OPEN} open requests. Approve or cancel some of them first.`,
+        409,
+      )
     // Only a request that passed every check counts, and each member has their own count:
     // nobody can use up the turns of the others with requests that were never valid.
     limit(`propose:${row.id}:${by.toLowerCase()}`, 30, 600_000)
@@ -1058,15 +1269,353 @@ export function createApi(
     return proposalId
   }
 
+  /** A budget row of the pot: the agent itself, not one of its boosts. */
+  function agentRow(potId: string, agentId: unknown) {
+    const agent = db.get(
+      "SELECT * FROM agents WHERE pot_id = ? AND id = ? AND kind = 'budget'",
+      potId,
+      String(agentId),
+    ) as AgentRow | null
+    if (!agent) throw new Refusal('No such agent.', 404)
+    return agent
+  }
+
+  /** The open requests to revoke a key, by the key. */
+  const revoking = (potId: string) =>
+    new Set(
+      (
+        db.all(
+          "SELECT detail FROM proposals WHERE pot_id = ? AND kind = 'revoke' AND status = 'open'",
+          potId,
+        ) as Pick<ProposalRow, 'detail'>[]
+      ).map((p) => (JSON.parse(p.detail) as RevokeDetail).key),
+    )
+
+  /**
+   * Ends an agent: each key of it that can still sign gets a request to revoke it, one key to a
+   * request, as each request makes one call. Its requests for a key that the members have not
+   * approved are voided at once, so none of them can land after the revoke. An agent that holds
+   * no live key is revoked at once: nothing on Tempo needs to change.
+   */
+  async function revoke(row: PotRow, agentId: unknown, by: Address) {
+    if (row.status !== 'open' || !row.address || !row.config)
+      throw new Refusal('Close the lobby first.', 409)
+    syncAgents(row.id)
+    const agent = agentRow(row.id, agentId)
+    if (agent.status === 'revoked' || agent.status === 'refused')
+      throw new Refusal('This agent is already revoked.', 409)
+    const boosts = db.all(
+      "SELECT * FROM agents WHERE parent = ? AND kind = 'boost'",
+      agent.id,
+    ) as AgentRow[]
+    const asked = [agent, ...boosts].filter((a) => a.status === 'asked' && a.proposal_id)
+    for (const a of asked)
+      db.run(
+        "UPDATE proposals SET status = 'void', error = 'The agent was revoked.' WHERE id = ? AND status = 'open'",
+        a.proposal_id,
+      )
+    if (agent.status === 'pairing') db.run('UPDATE agents SET code = NULL WHERE id = ?', agent.id)
+    syncAgents(row.id)
+    const pending = revoking(row.id)
+    const keys = [agent, ...boosts].filter((a) => live(a) && !pending.has(a.key!))
+    const saved = JSON.parse(row.config) as chain.SavedConfig
+    const made: string[] = []
+    for (const a of keys) {
+      const detail: RevokeDetail = { agent: agent.name, key: a.key! }
+      made.push(
+        await lodge(row, by, 'revoke', detail, () =>
+          chain.prepareKeychain(row.network, row.address!, saved, 'revoke', detail, agent.token),
+        ),
+      )
+    }
+    if (!keys.length) {
+      const underWay = [agent, ...boosts].some((a) => a.key && pending.has(a.key))
+      if (underWay && !asked.length)
+        throw new Refusal('The request to revoke this agent is already open.', 409)
+      // With no key on Tempo and no revoke under way, the agent ends here.
+      if (!underWay)
+        db.run(
+          "UPDATE agents SET status = 'revoked' WHERE id = ? OR (parent = ? AND status != 'refused')",
+          agent.id,
+          agent.id,
+        )
+    }
+    return [...asked.map((a) => a.proposal_id!), ...made]
+  }
+
   // A member asks the group for a payment or a change. It shows in the pot's chat too.
   api.post('/pots/:id/proposals', async (c) => {
     const row = potRow(c.req.param('id'))
     const body = c.get('body')
     const by = actor(row.id, body, 'Only members can propose.')
     // The request is made first: with no bot, `bot?.show(...)` would not run its argument.
-    const proposalId = await propose(row, body, by.address)
-    await bot?.show(proposalId)
+    const shown =
+      body.kind === 'revoke'
+        ? await revoke(row, body.agent, by.address)
+        : [await propose(row, body, by.address)]
+    for (const proposalId of shown) await bot?.show(proposalId)
     return c.json(await view(row.id))
+  })
+
+  // A member gives an agent a budget. The server keeps the member's numbers and makes a
+  // pairing link: the agent answers it with its key, and the budget becomes a request then.
+  api.post('/pots/:id/agents', async (c) => {
+    const row = potRow(c.req.param('id'))
+    const body = c.get('body')
+    const by = actor(row.id, body, 'Only members can give an agent a budget.')
+    if (row.status !== 'open' || !row.address) throw new Refusal('Close the lobby first.', 409)
+    // With no name, the agent names itself when it pairs.
+    const name = body.name === undefined || body.name === '' ? '' : named(body.name, 24)
+    const amount = amountOf(body.amount)
+    // A budget is in a currency of the pot's network: a key's limit in a token that the pot
+    // cannot hold would spend nothing.
+    const held = currenciesOn(row.network)
+    const token = body.token ?? held[0]!.token
+    if (typeof token !== 'string') throw new Refusal('The currency address is not valid.')
+    const currency = held.find((c) => same(c.token, token))
+    if (!currency) throw new Refusal('The pot does not hold that currency.')
+    const period = Number(body.period)
+    if (!periods.includes(period)) throw new Refusal('Pick a day or a week.')
+    const days = Number(body.days)
+    if (!durations.includes(days)) throw new Refusal(`Pick ${durations.join(', ')} days.`)
+    syncAgents(row.id)
+    const { n } = db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM agents WHERE pot_id = ? AND kind = 'budget' AND status IN ('pairing', 'asked', 'active')",
+      row.id,
+    )!
+    if (n >= MAX_AGENTS)
+      throw new Refusal(`This pot has ${MAX_AGENTS} agents. Revoke one first.`, 409)
+    limit(`pairing:${row.id}:${by.address.toLowerCase()}`, 20, 3_600_000)
+    const agentId = id(10)
+    const code = id(20)
+    db.run(
+      "INSERT INTO agents (id, pot_id, kind, name, status, token, amount, period, days, code, by, created_at) VALUES (?, ?, 'budget', ?, 'pairing', ?, ?, ?, ?, ?, ?, ?)",
+      agentId,
+      row.id,
+      name,
+      currency.token,
+      amount,
+      period,
+      days,
+      code,
+      by.address,
+      Date.now(),
+    )
+    // The code goes to this member only. A view of the pot never carries it: anyone with the
+    // pot's link could pair their own key with it.
+    return c.json({ ...(await view(row.id)), pairing: { id: agentId, code } })
+  })
+
+  /**
+   * The key that an agent's request proves. An agent signs the sign-in hash of a challenge with
+   * its secp256k1 key, as a member's key signs in. A member's token proves nothing here.
+   */
+  function agentKey(body: Record<string, any>) {
+    if (body.challenge === undefined || body.signature === undefined)
+      throw new Refusal('Sign this request with the agent key.', 403)
+    if (typeof body.key !== 'string' || !isAddress(body.key, { strict: false }))
+      throw new Refusal('The agent key is not valid.')
+    if (typeof body.signature !== 'string' || !SECP256K1_SIGNATURE.test(body.signature))
+      throw new Refusal('Sign with a secp256k1 key.', 403)
+    proven(body.key, body.challenge, body.signature)
+    return getAddress(body.key)
+  }
+
+  /** The agent that an agent's request comes from, as its requests left it. */
+  function agentOf(body: Record<string, any>) {
+    const key = agentKey(body)
+    const found = db.get("SELECT pot_id FROM agents WHERE kind = 'budget' AND key = ?", key) as {
+      pot_id: string
+    } | null
+    if (!found) throw new Refusal('This key is not the key of an agent.', 404)
+    syncAgents(found.pot_id)
+    return db.get("SELECT * FROM agents WHERE kind = 'budget' AND key = ?", key) as AgentRow
+  }
+
+  /** Whether a key was ever given to an agent. Tempo never lets a revoked key back in. */
+  const used = (key: Address) => db.get('SELECT id FROM agents WHERE key = ?', key) !== null
+
+  // An agent answers a pairing link with its key. The budget becomes a request with the
+  // numbers that the member set: the agent picks only the key.
+  api.post('/agents/pair', async (c) => {
+    limit(`pair:${caller(c)}`, 20, 600_000)
+    const body = c.get('body')
+    const key = agentKey(body)
+    const agent = (
+      typeof body.code === 'string'
+        ? db.get("SELECT * FROM agents WHERE code = ? AND status = 'pairing'", body.code)
+        : null
+    ) as AgentRow | null
+    if (!agent || Date.now() - agent.created_at > PAIRING_MS)
+      throw new Refusal('This pairing link is old or was used. Ask the members for a new one.', 404)
+    if (used(key)) throw new Refusal('This key already has a budget. Make a new key.', 409)
+    const row = potRow(agent.pot_id)
+    const name = agent.name || (body.name === undefined ? 'Agent' : named(body.name, 24))
+    const detail: BudgetDetail = {
+      agent: name,
+      key,
+      token: agent.token,
+      amount: agent.amount,
+      period: agent.period,
+      expiry: seconds() + agent.days * DAY,
+    }
+    // The code is spent and the key taken before Tempo is asked, so a second agent cannot
+    // answer the code meanwhile, nor the same key pair twice. If Tempo does not prepare the
+    // request, the code can be answered again.
+    db.run('UPDATE agents SET code = NULL, key = ? WHERE id = ?', key, agent.id)
+    let proposalId: string
+    try {
+      proposalId = await lodge(row, agent.by, 'budget', detail, () =>
+        chain.prepareKeychain(
+          row.network,
+          row.address!,
+          JSON.parse(row.config!),
+          'budget',
+          detail,
+          agent.token,
+        ),
+      )
+    } catch (error) {
+      db.run('UPDATE agents SET code = ?, key = NULL WHERE id = ?', body.code, agent.id)
+      throw error
+    }
+    db.run(
+      "UPDATE agents SET status = 'asked', name = ?, key = ?, expiry = ?, proposal_id = ? WHERE id = ?",
+      name,
+      key,
+      detail.expiry,
+      proposalId,
+      agent.id,
+    )
+    await bot?.show(proposalId)
+    return c.json({
+      pot: { id: row.id, name: row.name, address: row.address, network: row.network },
+      agent: { id: agent.id, status: 'asked' },
+      proposal: { id: proposalId, kind: 'budget', detail },
+    })
+  })
+
+  // What an agent can still spend, its live boosts and its asks.
+  api.post('/agents/status', async (c) => {
+    limit(`agent:${caller(c)}`, 60, 600_000)
+    const agent = agentOf(c.get('body'))
+    const row = potRow(agent.pot_id)
+    const [shown] = await agentsOf(row, [agent])
+    const asks = db.all(
+      "SELECT * FROM agents WHERE parent = ? AND kind = 'boost' AND status IN ('asked', 'refused') ORDER BY created_at DESC, rowid DESC LIMIT 5",
+      agent.id,
+    ) as AgentRow[]
+    return c.json({
+      status: agent.status,
+      pot: { id: row.id, name: row.name, address: row.address, network: row.network },
+      name: agent.name,
+      token: agent.token,
+      amount: agent.amount,
+      period: agent.period,
+      expiry: agent.expiry,
+      remaining: shown!.remaining,
+      periodEnd: shown!.periodEnd,
+      boosts: shown!.boosts
+        .filter((b) => b.status === 'active')
+        .map(({ key, amount, status, remaining, expiry }) => ({
+          key,
+          amount,
+          status,
+          remaining,
+          expiry,
+        })),
+      asks: asks.map((a) => ({
+        id: a.proposal_id,
+        key: a.key,
+        amount: a.amount,
+        reason: a.reason,
+        status: a.status,
+      })),
+    })
+  })
+
+  // An agent asks the pot for more, once, with a fresh key. The ask is an ordinary request:
+  // the members see it on the pot's page and in its chat, and approve it or turn it down.
+  api.post('/agents/ask', async (c) => {
+    limit(`agent:${caller(c)}`, 60, 600_000)
+    const body = c.get('body')
+    const agent = agentOf(body)
+    if (!live(agent))
+      throw new Refusal('This agent has no budget now. The members must approve one first.', 409)
+    const row = potRow(agent.pot_id)
+    const amount = amountOf(body.amount)
+    const most = parseUnits(agent.amount, decimals) * ASK_FACTOR
+    if (parseUnits(amount, decimals) > most)
+      throw new Refusal(
+        `Ask for at most ${cash(formatUnits(most, decimals))}, ten times the budget.`,
+      )
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+    if (!reason || reason.length > 120 || !reason.replace(UNSEEN, ''))
+      throw new Refusal('Give a reason of 1 to 120 characters.')
+    const boostKey = body.boostKey
+    if (
+      typeof boostKey !== 'string' ||
+      !isAddress(boostKey, { strict: false }) ||
+      isAddressEqual(boostKey, zeroAddress)
+    )
+      throw new Refusal('The boost key is not valid.')
+    const fresh = getAddress(boostKey)
+    if (used(fresh)) throw new Refusal('This key was used before. Make a new key.', 409)
+    if (revoking(row.id).has(agent.key!))
+      throw new Refusal('The members are revoking this agent.', 409)
+    const { n } = db.get<{ n: number }>(
+      "SELECT count(*) AS n FROM agents WHERE parent = ? AND kind = 'boost' AND status = 'asked'",
+      agent.id,
+    )!
+    if (n >= MAX_ASKS)
+      throw new Refusal(`${MAX_ASKS} asks wait for the members. Wait for an answer first.`, 409)
+    limit(`ask:${agent.id}`, 6, 3_600_000)
+    const detail: BoostDetail = {
+      agent: agent.name,
+      key: fresh,
+      token: agent.token,
+      amount,
+      reason,
+      expiry: seconds() + BOOST_SECONDS,
+    }
+    // The row is stored first, so a second ask with the same key finds it used.
+    const boostId = id(10)
+    db.run(
+      "INSERT INTO agents (id, pot_id, kind, parent, name, key, status, token, amount, period, days, expiry, reason, by, created_at) VALUES (?, ?, 'boost', ?, ?, ?, 'asked', ?, ?, 0, 0, ?, ?, ?, ?)",
+      boostId,
+      row.id,
+      agent.id,
+      agent.name,
+      fresh,
+      agent.token,
+      amount,
+      detail.expiry,
+      reason,
+      agent.key,
+      Date.now(),
+    )
+    let proposalId: string
+    try {
+      proposalId = await lodge(row, agent.key!, 'boost', detail, () =>
+        chain.prepareKeychain(
+          row.network,
+          row.address!,
+          JSON.parse(row.config!),
+          'boost',
+          detail,
+          agent.token,
+        ),
+      )
+    } catch (error) {
+      db.run('DELETE FROM agents WHERE id = ?', boostId)
+      throw error
+    }
+    db.run('UPDATE agents SET proposal_id = ? WHERE id = ?', proposalId, boostId)
+    await bot?.show(proposalId)
+    return c.json({
+      id: proposalId,
+      boost: { id: boostId, key: fresh, amount, expiry: detail.expiry },
+    })
   })
 
   // Records one member's approval and submits once the threshold is reached.
@@ -1127,7 +1676,8 @@ export function createApi(
     return c.json(receipt)
   })
 
-  // A proposer can withdraw an open proposal.
+  // A proposer can withdraw an open proposal. An agent's request for a key has no member who
+  // made it, so any member can turn it down: one no is enough, as for a request to join.
   api.post('/proposals/:id/cancel', async (c) => {
     const body = c.get('body')
     const proposal = db.get(
@@ -1135,10 +1685,17 @@ export function createApi(
       c.req.param('id'),
     ) as ProposalRow | null
     if (!proposal) throw new Refusal('No such proposal.', 404)
-    if (!same(proposal.by, body.by)) throw new Refusal('Only the proposer can cancel.', 403)
-    actor(proposal.pot_id, body, 'Only the proposer can cancel.')
+    const asked = proposal.kind === 'budget' || proposal.kind === 'boost'
+    if (!asked && !same(proposal.by, body.by))
+      throw new Refusal('Only the proposer can cancel.', 403)
+    const member = actor(
+      proposal.pot_id,
+      body,
+      asked ? 'Only members can turn down a request.' : 'Only the proposer can cancel.',
+    )
     db.run(
-      "UPDATE proposals SET status = 'void', error = 'Cancelled.' WHERE id = ? AND status = 'open'",
+      "UPDATE proposals SET status = 'void', error = ? WHERE id = ? AND status = 'open'",
+      asked && !same(proposal.by, member.address) ? 'Turned down.' : 'Cancelled.',
       proposal.id,
     )
     await bot?.show(proposal.id)
@@ -1170,6 +1727,16 @@ export function createApi(
     db.run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', 'tap', chain.newTap())
     return setting('tap') as `0x${string}`
   }
+
+  // A paid demo for agents: a fortune for ten cents of OUSD, paid over the Machine Payments
+  // Protocol to the tap's address, so the test money goes back where it came from.
+  let teller: ReturnType<typeof fortuneTeller> | null = null
+  api.get('/demo/fortune', async (c) => {
+    if (!options.mppSecret)
+      throw new Refusal('The paid demo is off: this server has no MPP_SECRET_KEY.', 503)
+    teller ??= fortuneTeller(db, options.mppSecret, privateKeyToAddress(tap()))
+    return teller(c.req.raw)
+  })
 
   // The bot's name, so the web app can say how to add it to a chat.
   api.get('/telegram', (c) => c.json({ username: (bot && setting('bot')) || null }))

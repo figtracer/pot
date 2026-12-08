@@ -33,6 +33,12 @@ stay the same.
 - Tempo stores only a hash of the configuration. Save the address and
   configuration at creation and after each update.
 
+**Give an agent a budget.** The pot authorizes an access key for the agent with
+one call to Tempo's account keychain, approved at the threshold like a payment.
+The key may spend an amount of one currency in each period, until an expiry, and
+Tempo enforces it. The agent signs for the pot with that key and no member's
+approval. See [Agent budgets](#agent-budgets).
+
 ## Rules that the app imposes
 
 - Each member's browser rebuilds the call from what the screen shows and signs
@@ -44,6 +50,82 @@ stay the same.
   before it submits.
 - Passkeys belong to the app's domain. The domain must be final before real
   members join.
+
+## Agent budgets
+
+A budget is one access key of the pot, authorized with `authorizeKey(keyId,
+signatureType, config)` on the account keychain precompile. The config has one
+limit: `{ token, amount, period }`, with `enforceLimits: true` and the expiry the
+member picked. A period of a day or a week renews the limit. The fee of each
+payment is paid in the same currency and counts against the limit, so an agent
+needs no second currency. A budget allows any call (`allowAnyCalls: true`, no
+allowed calls) in this first version: the limit is the guard. Tempo does not let
+an access key change the account's owners or its keys, and a TIP-20 token that
+the limit does not list has a limit of zero, fees included. So any call moves at
+most the limit. A limit does not cover assets other than TIP-20 tokens, which a
+pot does not hold. Call scopes, which name the contracts a key can call, are not
+built.
+
+Three kinds of request work on agent keys, and each makes one call:
+
+- `budget` authorizes the agent's key with a renewing limit.
+- `boost` authorizes a fresh key of the same agent with a one-time limit
+  (`period` 0) that expires after 24 hours. The budget key stays as it is. A
+  one-time key is used because `updateSpendingLimit` sets both the limit and
+  what is left, which suits no top-up.
+- `revoke` calls `revokeKey(keyId)`. Tempo never lets that key back in. To
+  revoke an agent makes one request for each of its keys that can still sign,
+  since a request makes one call. It voids at once every request of the agent
+  that the members have not approved, so none of them can land after the revoke.
+
+Each field of a request is part of the call: key, currency, amount, period and
+expiry. A member's device rebuilds the call from them with `encodeFunctionData`
+and signs only if the server's request matches it byte for byte
+(`shared/rebuild.ts`). The page shows the key's short form, such as `key …3f2a`.
+
+**Pairing.** A member sets the numbers and the server stores them with a random
+code, and gives the code to that member alone: no view of the pot carries it,
+because anyone with the pot's link could pair a key with it. The code lasts 30
+minutes and is answered once. The agent answers it with its key and a proof of
+the key, and the server makes the budget request with the member's numbers. The
+member who made the link is its author. The agent picks only the key, and its
+name when the member gave none.
+
+**What an agent can do.** An agent proves its key as a member's device does: it
+signs `signInHash(challenge)` with its secp256k1 key, never bytes that the server
+chose. With that proof it can pair, read its status, and ask for more: at most
+ten times its budget, with a reason of 1 to 120 characters, at most three open
+asks and six an hour. It can do nothing that needs a member's token, and a
+member's token is no proof for it. An ask has no member behind it, so any member
+can turn it down, as with a request to join.
+
+**Where the record is.** The `agents` table holds each agent and each boost. Its
+status follows the requests: an agent is active once its budget lands, refused
+once its request is cancelled, voided or failed, and revoked once a revoke of
+its key lands. The server reads what each key has left from Tempo, with a short
+cache, as it reads balances. An agent's own payments do not pass through the
+server, so the activity list does not show them.
+
+**Networks.** An agent's budget is on its pot's network. The keychain call is
+the same on testnet and mainnet. A budget is in one of the currencies of that
+network, and a device refuses a limit in a token that the network does not
+list. The pairing and status answers name the network, so `pot-agent` signs
+with its chain id (4217 on mainnet, 42431 on testnet) and refuses an MPP
+charge on another chain. The paid demo stays on testnet, so a mainnet agent
+cannot pay it.
+
+**What survives the pot.** Access keys live on Tempo. A change of members leaves
+them in place, and so does the deletion of a pot here. So a real pot is not
+deleted while an agent holds a key that can still sign: money that reached the
+address later would be the agent's alone to spend. A demo pot holds test money
+and goes with its agents, and its delete sheet says that their keys keep working
+until they expire.
+
+**The paid demo.** `GET /api/demo/fortune` charges $0.10 of OUSD with mppx's
+server and pays the tap's address, so the test money goes back where it came
+from. mppx keeps its record of each payment in the pot's SQLite store, so one
+payment buys one fortune across restarts. The secret that binds its challenges
+is `MPP_SECRET_KEY`; without it the route answers 503.
 
 ## Layout
 
@@ -67,8 +149,13 @@ stay the same.
   wear. `shared/network.ts` lists the networks. Both the server and the client
   read them.
 - `shared/` holds the types, the bigint-safe JSON and the sign-in hash that both
-  sides use.
-- `test/flow.test.ts` drives the server on testnet with headless keys.
+  sides use. `rebuild.ts` rebuilds the call of each kind of request, which a
+  device compares with what it signs, and `agents.ts` words an agent's budget
+  the same on every screen.
+- `server/mpp.ts` is the paid demo. `agent/` is `pot-agent`, the agent's
+  command-line tool, and `web/src/agents.tsx` the agents on the pot's page.
+- `test/flow.test.ts` drives the server on testnet with headless keys, and
+  `test/agent.test.ts` an agent's budget with the agent tool's own code.
 
 Hono and SQLite run the server. React and Vite with Viem's Tempo module run the
 client. `POT_URL=http://localhost:8787 bun test` runs the flow test against a
@@ -168,8 +255,9 @@ member next looks at the pot.
 4. **Real devices.** Test passkeys on phones and laptops, and two people at once.
 5. **Hosting.** The domain is `pot.figtracer.com`, and passkeys are bound to it.
    Not done: a fee payer, so a pot can send before it holds a fee balance.
-6. **Budgets.** A pot grants an access key with a spending limit and a period,
-   so an agent or a service spends within what the group approved.
+6. **Budgets.** Done: a pot gives an agent an access key with a spending limit
+   and a period, the agent asks for more with one-time keys, and the members
+   revoke it. Not done: call scopes, so a key can call only some contracts.
 7. **Mainnet.** Configurable accounts reach mainnet with the T14 upgrade,
    scheduled for December 8, 2026. Done: each pot has a network, and the server
    opens mainnet pots once the upgrade is live. Not done: a transaction of a pot

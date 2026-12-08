@@ -16,6 +16,7 @@
     "@dimforge/rapier3d-compat": "^0.21.0",
     "accounts": "^1.16.20261130215714",
     "hono": "^4",
+    "mppx": "0.22.8",
     "ox": "0.14.67",
     "react": "^19",
     "react-dom": "^19",

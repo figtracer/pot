@@ -5,13 +5,14 @@
 // fallback for browsers without passkeys.
 
 import * as Passkey from 'ox/WebAuthnP256'
-import { Account, AccountConfig, Actions, createClient, P256, WebAuthnP256 } from 'viem/tempo'
-import { currencies, currencyOf, decimals } from '../../shared/money'
+import { Account, createClient, P256, WebAuthnP256 } from 'viem/tempo'
+import { currencies } from '../../shared/money'
 import { chains } from '../../shared/network'
+import { matches } from '../../shared/rebuild'
 import { signInHash } from '../../shared/signin'
 import { decode } from '../../shared/wire'
-import type { Address, ConfigDetail, NewMember, PayDetail, Pot, Proposal } from '../../shared/types'
-import { parseUnits, toHex } from 'viem'
+import type { NewMember, Pot, Proposal } from '../../shared/types'
+import { toHex } from 'viem'
 import { api } from './api'
 
 const token = currencies[0]!.token
@@ -328,34 +329,10 @@ export function held(pot: Pot) {
 }
 
 /**
- * Rebuilds the call that the proposal claims to make and compares it with the
- * request the server prepared. A device signs only what it can rebuild.
+ * Signs one member's approval of a proposal. The device rebuilds the call that the proposal
+ * claims to make and compares it with the request the server prepared: it signs only what it
+ * can rebuild.
  */
-function matches(
-  pot: Pot,
-  proposal: Proposal,
-  request: { calls?: { to: Address; data: string }[] },
-) {
-  const [call, ...extra] = request.calls ?? []
-  if (!call || extra.length) return false
-  const expected =
-    proposal.kind === 'pay'
-      ? Actions.token.transfer.call({
-          amount: parseUnits((proposal.detail as PayDetail).amount, decimals),
-          to: (proposal.detail as PayDetail).to,
-          token: currencyOf((proposal.detail as PayDetail).token).token,
-        })
-      : Actions.accounts.updateConfig.call({
-          currentConfig: AccountConfig.fromRpc(pot.config as never),
-          nextConfig: proposal.detail as ConfigDetail,
-        })
-  return (
-    call.to.toLowerCase() === expected.to.toLowerCase() &&
-    call.data.toLowerCase() === expected.data.toLowerCase()
-  )
-}
-
-/** Signs one member's approval of a proposal. */
 export async function sign(pot: Pot, proposal: Proposal, key: Key) {
   const request = decode(proposal.wire!)
   if (!matches(pot, proposal, request))

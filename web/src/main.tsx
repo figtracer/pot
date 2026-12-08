@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { PairingPage } from './agents'
 import { Home } from './Home'
 import { PotPage } from './PotPage'
 import { SceneCanvas } from './Scene'
@@ -42,11 +43,19 @@ function App() {
 
   const shell = { go, say }
   const potId = path.match(/^\/p\/([a-z0-9]+)/)?.[1]
+  // A pairing link is for an agent. Opened in a browser, it says how to give it to one.
+  const pairing = path.match(/^\/agents\/pair\/([a-z0-9]+)/)?.[1]
 
   return (
     <>
       <SceneCanvas play={!potId} />
-      {potId ? <PotPage key={potId} id={potId} {...shell} /> : <Home {...shell} />}
+      {potId ? (
+        <PotPage key={potId} id={potId} {...shell} />
+      ) : pairing ? (
+        <PairingPage code={pairing} {...shell} />
+      ) : (
+        <Home {...shell} />
+      )}
       {toast ? (
         <div className="toast" role="status" onClick={() => setToast(null)}>
           {toast}

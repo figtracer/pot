@@ -21,7 +21,15 @@ import {
 import { decode, encode } from '../shared/wire'
 import { currencies, currenciesOn, decimals } from '../shared/money'
 import { chains, type Network } from '../shared/network'
-import type { Address, Owner, Receipt } from '../shared/types'
+import { keychainCall } from '../shared/rebuild'
+import type {
+  Address,
+  BoostDetail,
+  BudgetDetail,
+  Owner,
+  Receipt,
+  RevokeDetail,
+} from '../shared/types'
 
 const token = currencies[0]!.token
 
@@ -112,6 +120,37 @@ export function prepareUpdate(
     nextConfig: next,
   })
   return prepare(network, address, saved, call)
+}
+
+/**
+ * A call to the account keychain for an agent's key: a budget, a boost or a revoke. Its fee is
+ * paid in `feeToken`, the currency of the agent's budget.
+ */
+export function prepareKeychain(
+  network: Network,
+  address: Address,
+  saved: SavedConfig,
+  kind: 'budget' | 'boost' | 'revoke',
+  detail: BudgetDetail | BoostDetail | RevokeDetail,
+  feeToken: Address,
+) {
+  return prepare(network, address, saved, keychainCall(kind, detail), feeToken)
+}
+
+/**
+ * What an agent's key can still spend of `token` from the pot, in base units, and when its
+ * period ends, in Unix seconds. A one-time limit has no period end.
+ */
+export async function remaining(network: Network, address: Address, key: Address, token: Address) {
+  const read = await Actions.accessKey.getRemainingLimit(clients[network], {
+    account: address,
+    accessKey: key,
+    token,
+  })
+  return {
+    remaining: read.remaining.toString(),
+    periodEnd: read.periodEnd ? Number(read.periodEnd) : null,
+  }
 }
 
 /** The saved configuration after an update lands. */

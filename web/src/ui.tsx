@@ -221,3 +221,27 @@ export function Field({
     </label>
   )
 }
+
+/** Copies text. Where the browser has no clipboard, or refuses, it rejects. */
+export const toClipboard = (text: string) =>
+  navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject(new Error('none'))
+
+/** Copies text and says so. With no clipboard, the text itself shows, to copy by hand. */
+export function copy(text: string, say: (message: unknown) => void, what: string) {
+  toClipboard(text).then(
+    () => say(`${what} copied.`),
+    () => say(text),
+  )
+}
+
+/**
+ * The size of the big amount field: as wide as what is typed, with smaller digits past
+ * seven characters, so the first digit never leaves the box.
+ */
+export const fit = (value: string): CSSProperties => {
+  const length = Math.max(value.length, 1)
+  return {
+    width: `${length}ch`,
+    fontSize: length > 7 ? `${Math.round((52 * 7) / length)}px` : undefined,
+  }
+}
