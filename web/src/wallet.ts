@@ -3,26 +3,33 @@
 // transfer. Pot never holds their key, and the pot's members approve nothing:
 // anyone can put money in.
 
+import type { Network } from '../../shared/network'
 import type { Address } from '../../shared/types'
 
 type Wallet = {
   pay: (payment: { amount: string; to: Address; token: string; note?: string }) => Promise<unknown>
 }
 
-let wallet: Wallet | null = null
-let loading: Promise<Wallet> | null = null
+// One wallet for each network, because a wallet pays on the network it was made for.
+const wallets: Partial<Record<Network, Wallet>> = {}
+const loading: Partial<Record<Network, Promise<Wallet>>> = {}
 
 /** Loads the SDK ahead of the press, so the window opens inside the press itself. */
-export const prepare = () =>
-  (loading ??= import('accounts').then(
-    ({ Accounts }) => (wallet = Accounts.create({ chain: 'testnet' })),
+export const prepare = (network: Network) =>
+  (loading[network] ??= import('accounts').then(
+    ({ Accounts }) => (wallets[network] = Accounts.create({ chain: network })),
     (error) => {
       // A failed load must not stick: the next press tries again.
-      loading = null
+      delete loading[network]
       throw error
     },
   ))
 
-/** Opens Tempo Wallet to send `amount` of `token` to `to`. Resolves when the transfer lands. */
-export const send = (payment: { amount: string; to: Address; token: Address; note?: string }) =>
-  wallet ? wallet.pay(payment) : prepare().then((ready) => ready.pay(payment))
+/**
+ * Opens Tempo Wallet on `network` to send `amount` of `token` to `to`. Resolves when the
+ * transfer lands.
+ */
+export const send = (
+  network: Network,
+  payment: { amount: string; to: Address; token: Address; note?: string },
+) => wallets[network]?.pay(payment) ?? prepare(network).then((ready) => ready.pay(payment))

@@ -5,7 +5,7 @@
 
 import { encodeFunctionData, parseUnits } from 'viem'
 import { Abis, AccountConfig, Actions, Addresses } from 'viem/tempo'
-import { currencyOf, decimals } from './money'
+import { currenciesOn, currencyOf, decimals } from './money'
 import type {
   Address,
   BoostDetail,
@@ -53,14 +53,26 @@ export function keychainCall(
   }
 }
 
-/** The one call that a proposal makes, rebuilt from its detail. */
+/** The token of a payment or a key's limit, if the pot's network has it. */
+function heldBy(pot: Pot, token: string | undefined) {
+  const { token: address } = currencyOf(token)
+  if (!currenciesOn(pot.network).some((c) => c.token.toLowerCase() === address.toLowerCase()))
+    throw new Error(`A pot on ${pot.network} does not hold ${address}.`)
+  return address
+}
+
+/**
+ * The one call that a proposal makes, rebuilt from its detail. A token that the pot's network
+ * does not list fails here, so a device never signs a payment or a limit in a token that the
+ * pot cannot hold on its network.
+ */
 function expected(pot: Pot, proposal: Proposal) {
   if (proposal.kind === 'pay') {
     const detail = proposal.detail as PayDetail
     return Actions.token.transfer.call({
       amount: parseUnits(detail.amount, decimals),
       to: detail.to,
-      token: currencyOf(detail.token).token,
+      token: heldBy(pot, detail.token),
     })
   }
   if (proposal.kind === 'config')
@@ -68,6 +80,7 @@ function expected(pot: Pot, proposal: Proposal) {
       currentConfig: AccountConfig.fromRpc(pot.config as never),
       nextConfig: proposal.detail as ConfigDetail,
     })
+  if (proposal.kind !== 'revoke') heldBy(pot, (proposal.detail as BudgetDetail | BoostDetail).token)
   return keychainCall(proposal.kind, proposal.detail as BudgetDetail | BoostDetail | RevokeDetail)
 }
 

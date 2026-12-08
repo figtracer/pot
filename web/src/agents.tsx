@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { cash, current, DAY, durations, fingerprint, left, per, periods } from '../../shared/agents'
-import { currencies, currencyOf } from '../../shared/money'
+import { currenciesOn, currencyOf } from '../../shared/money'
 import type {
   Agent,
   BoostDetail,
@@ -169,8 +169,10 @@ export function AgentSheet({
   const [name, setName] = useState('Claude')
   const [amount, setAmount] = useState('5')
   const [period, setPeriod] = useState(DAY)
+  // A budget is in a currency of the pot's network, the one it holds most of by default.
+  const held = currenciesOn(pot.network)
   const [token, setToken] = useState(
-    currencyOf(pot.balances[0]?.token ?? currencies[0]!.token).token,
+    (held.find((c) => c.token === pot.balances[0]?.token) ?? held[0]!).token,
   )
   const [days, setDays] = useState(30)
   const [made, setMade] = useState<{ id: string; code: string } | null>(null)
@@ -278,7 +280,7 @@ export function AgentSheet({
         ))}
       </div>
       <div className="picks">
-        {currencies.map((c) => (
+        {held.map((c) => (
           <button key={c.token} data-on={c.token === token} onClick={() => setToken(c.token)}>
             <i style={{ background: c.color }} />
             {c.symbol}

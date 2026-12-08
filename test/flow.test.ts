@@ -13,6 +13,7 @@ import { Account, createClient, P256 } from 'viem/tempo'
 import { createApi, type Db, limiter, schema } from '../server/app'
 import { withCard } from '../server/card'
 import * as chain from '../server/chain'
+import { currenciesOn } from '../shared/money'
 import { signInHash } from '../shared/signin'
 import { decode } from '../shared/wire'
 import type { Pot, Proposal, Receipt } from '../shared/types'
@@ -221,7 +222,7 @@ test('a pot pays, gains a member and loses one', async () => {
   // signs the sign-in hash of the bytes, never the bytes.
   const asked = await challenge(ana)
   const signedIn = await signIn(ana, asked)
-  const digest = await chain.approvalDigest(dinner.wire!)
+  const digest = await chain.approvalDigest('testnet', dinner.wire!)
   for (const signature of [signedIn, await signIn(ana, digest)])
     await expect(
       call(`/proposals/${dinner.id}/approvals`, { address: ana.address, signature }),
@@ -1240,7 +1241,7 @@ test('a pot recovers when it is looked at, and a failure is said in plain words'
   // What the node says when a submission fails, or null when it takes the transaction.
   let says: string | null = null
   const sent: string[] = []
-  const submit = (async (_address, _config, wire) => {
+  const submit = (async (_network, _address, _config, wire) => {
     sent.push(wire)
     if (says) throw new Error(says)
     return { hash: `0x${'ab'.repeat(32)}`, ok: true }
@@ -1382,6 +1383,83 @@ test('a caller gets test money only so often, whatever the number of demo pots',
   expect(funded).toHaveLength(13)
 }, 60_000)
 
+test('a pot is on one network, and mainnet takes pots once Tempo has them there', async () => {
+  // Whether Tempo's mainnet has the accounts that a pot is. The server asks a node for it.
+  let has = false
+  const asked: string[] = []
+  const { db, call } = server({
+    live: async (network) => {
+      asked.push(network)
+      return has
+    },
+  })
+  const [ana, bruno] = ['Ana', 'Bruno'].map(person) as [Person, Person]
+  const networkOf = async (id: string, via = call) => (await via(`/pots/${id}`)).network
+
+  // A new pot is on testnet, and no node is asked about testnet.
+  expect(await call<object>('/network')).toEqual({ network: 'testnet' })
+  expect(await networkOf((await open(ana, { name: 'Trip' }, call)).id)).toBe('testnet')
+  expect(asked).toEqual([])
+
+  // Mainnet is refused until Tempo has the accounts there. A refused request leaves no pot.
+  await expect(open(ana, { name: 'Real', network: 'mainnet' }, call)).rejects.toMatchObject({
+    status: 409,
+    message: 'Tempo mainnet cannot hold a pot yet.',
+  })
+  await expect(open(ana, { name: 'Odd', network: 'devnet' }, call)).rejects.toThrow(
+    'The network is testnet or mainnet.',
+  )
+  // A demo pot takes test money, so it is never on mainnet.
+  await expect(open(ana, { name: 'Demo', demo: true, network: 'mainnet' }, call)).rejects.toThrow(
+    'A demo pot is on testnet.',
+  )
+  expect(db.all('SELECT id FROM pots')).toHaveLength(1)
+
+  // Once mainnet has them, it keeps them: the node is not asked again.
+  has = true
+  expect(await networkOf((await open(ana, { name: 'Real', network: 'mainnet' }, call)).id)).toBe(
+    'mainnet',
+  )
+  await open(ana, { name: 'Real too', network: 'mainnet' }, call)
+  expect(asked).toEqual(['mainnet', 'mainnet'])
+
+  // A server whose new pots are on mainnet. A demo pot is on testnet there too, and a pot can
+  // still name testnet.
+  const main = server({ network: 'mainnet', live: async () => true })
+  expect(await main.call<object>('/network')).toEqual({ network: 'mainnet' })
+  const { id, creatorToken } = await open(ana, { name: 'Rent' }, main.call)
+  expect(await networkOf(id, main.call)).toBe('mainnet')
+  for (const pot of [
+    { name: 'Demo', demo: true },
+    { name: 'Test', network: 'testnet' },
+  ])
+    expect(await networkOf((await open(ana, pot, main.call)).id, main.call)).toBe('testnet')
+
+  // A mainnet pot holds the dollars of mainnet. A request to pay in one that only testnet has
+  // is refused before Tempo is asked.
+  await prove(ana, main.call)
+  await main.call(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+  const [, alphaUsd] = currenciesOn('testnet')
+  expect(currenciesOn('mainnet')).not.toContain(alphaUsd)
+  await expect(
+    main.call(`/pots/${id}/proposals`, {
+      kind: 'pay',
+      ...as(ana, id),
+      to: bruno.address,
+      amount: '1',
+      token: alphaUsd!.token,
+    }),
+  ).rejects.toThrow('The pot does not hold that currency.')
+
+  // A store from before pots had a network holds only testnet pots.
+  const old = new Database(':memory:')
+  old.exec(schema.replace(", network TEXT NOT NULL DEFAULT 'testnet'", ''))
+  old.run(
+    "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at) VALUES ('old', 'Old', 'lobby', 0, 't', 1, 1)",
+  )
+  expect(await networkOf('old', server({}, old).call)).toBe('testnet')
+}, 60_000)
+
 test('the same change to a pot is asked for once', async () => {
   const { db, call } = server()
   const [ana, bruno, carla] = ['Ana', 'Bruno', 'Carla'].map(person) as [Person, Person, Person]
@@ -1489,10 +1567,10 @@ test('a transaction lands and its record is kept when the answer of Tempo is los
     })
   }
 
-  const send = chain.client.sendRawTransactionSync
+  const send = chain.clients.testnet.sendRawTransactionSync
   try {
     // When the node takes nothing, the caller gets no part of its error page.
-    chain.client.sendRawTransactionSync = (async () => {
+    chain.clients.testnet.sendRawTransactionSync = (async () => {
       throw Object.assign(new Error('HTTP request failed.'), { details: page })
     }) as typeof send
     await expect(call(`/pots/${id}/fund`, {})).rejects.toThrow(
@@ -1500,7 +1578,7 @@ test('a transaction lands and its record is kept when the answer of Tempo is los
     )
 
     // Now the node takes each transaction, and each answer is lost on the way back.
-    chain.client.sendRawTransactionSync = (async (sent) => {
+    chain.clients.testnet.sendRawTransactionSync = (async (sent) => {
       await send(sent)
       throw new Error(page)
     }) as typeof send
@@ -1511,7 +1589,7 @@ test('a transaction lands and its record is kept when the answer of Tempo is los
     pot = await approve(await pay('1'), ana, call)
     await landed()
   } finally {
-    chain.client.sendRawTransactionSync = send
+    chain.clients.testnet.sendRawTransactionSync = send
   }
 
   // The same loss one level up: the first try lands and fails, and the next try is told

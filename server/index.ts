@@ -5,6 +5,7 @@ import { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
 import { Hono } from 'hono'
 import { serveStatic } from 'hono/bun'
+import { isNetwork } from '../shared/network'
 import { createApi, type Db, schema } from './app'
 import { claude } from './brain'
 import { type Card, withCard } from './card'
@@ -23,7 +24,7 @@ const db: Db = {
 
 const app = new Hono()
 // The bot runs when its token and its secret are in the environment.
-const { TELEGRAM_TOKEN, TELEGRAM_SECRET, ANTHROPIC_API_KEY, POT_ORIGIN } = process.env
+const { TELEGRAM_TOKEN, TELEGRAM_SECRET, ANTHROPIC_API_KEY, POT_ORIGIN, POT_NETWORK } = process.env
 const bot =
   TELEGRAM_TOKEN && TELEGRAM_SECRET
     ? {
@@ -34,8 +35,11 @@ const bot =
       }
     : undefined
 
+// The network of a new pot: `testnet` or `mainnet`. Default testnet.
+const network = isNetwork(POT_NETWORK) ? POT_NETWORK : undefined
+
 // The paid demo for agents runs when its secret is in the environment.
-app.route('/api', createApi(db, { bot, mppSecret: process.env.MPP_SECRET_KEY }))
+app.route('/api', createApi(db, { bot, network, mppSecret: process.env.MPP_SECRET_KEY }))
 
 // The same process serves the built web client when it exists.
 if (existsSync('web/dist')) {

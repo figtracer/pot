@@ -2,7 +2,8 @@
 // with friends.
 
 import { useEffect, useRef, useState } from 'react'
-import type { Glaze } from '../../shared/money'
+import { currenciesOn, type Glaze } from '../../shared/money'
+import { isNetwork, type Network } from '../../shared/network'
 import { api, known, remember } from './api'
 import {
   act,
@@ -46,6 +47,20 @@ export function Home({ go, say }: Shell) {
     )
   }, [chat, say])
 
+  // The network of the pot that this page opens: the one the address asks for with
+  // `?network=`, or else the one the server gives a new pot. It decides which money the pot
+  // holds, so the page says it before the pot is made.
+  const asked = new URLSearchParams(location.search).get('network')
+  const [network, setNetwork] = useState<Network | null>(isNetwork(asked) ? asked : null)
+  useEffect(() => {
+    if (network) return
+    api<{ network: Network }>('/network').then(
+      (answer) => setNetwork(answer.network),
+      // With no answer the page names no money, and the server still picks the network.
+      () => {},
+    )
+  }, [network])
+
   // A new pot: empty and unbroken. It wears the colour picked for the next pot.
   useEffect(
     () =>
@@ -85,6 +100,7 @@ export function Home({ go, say }: Shell) {
         name: title,
         color,
         chat: chatTitle ? chat : undefined,
+        network: isNetwork(asked) ? asked : undefined,
       })
       remember({ id: created.id, name: title, color, creatorToken: created.creatorToken })
       go(`/p/${created.id}`)
@@ -197,7 +213,12 @@ export function Home({ go, say }: Shell) {
           <li>
             <b>2</b>
             <span>
-              <strong>Put money in.</strong> A pot holds OUSD and alphaUSD at once.
+              <strong>Put money in.</strong>
+              {network
+                ? ` A pot holds ${currenciesOn(network)
+                    .map((c) => c.symbol)
+                    .join(' and ')} at once.`
+                : null}
             </span>
           </li>
           <li>
@@ -265,6 +286,13 @@ export function Home({ go, say }: Shell) {
             <span>Colour</span>
             <Swatches value={color} onPick={setColor} />
           </div>
+          {network ? (
+            <p className="fine">
+              {network === 'testnet'
+                ? 'This pot is on Tempo testnet, so its money is test money.'
+                : 'This pot holds real money.'}
+            </p>
+          ) : null}
           <p className="fine">
             {me
               ? `You are ${me.name}. Your friends join from a link.`

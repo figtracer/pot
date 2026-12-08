@@ -24,27 +24,28 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { formatUnits, parseUnits } from 'viem'
+import { formatUnits } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { cash, current, fingerprint, left, per } from '../shared/agents'
 import { currencyOf, decimals } from '../shared/money'
+import { explorer } from '../shared/network'
 import {
   AgentError,
   ask,
   fetchPaid,
+  networkOf,
   pair,
   parseLink,
   pay,
   potView,
   type Server,
+  type Status,
   status,
+  tempoStore,
   type Wallet,
 } from './lib'
 
 const DEFAULT_SERVER = 'https://pot.figtracer.com'
-
-/** Pot runs on Tempo's testnet, Moderato. */
-const TESTNET = 42431
 
 /** How often a command that waits looks at the pot. The page of a pot looks as often. */
 const POLL_MS = 3000
@@ -117,6 +118,16 @@ function load(): Wallet {
   return JSON.parse(readFileSync(join(dir, file), 'utf8')) as Wallet
 }
 
+/**
+ * Keeps the pot's network in a wallet made before pots had one. The server's answer names it,
+ * and the wallet then signs on it without asking again.
+ */
+function know(wallet: Wallet, s: Status) {
+  if (wallet.pot.network === s.pot.network) return
+  wallet.pot.network = s.pot.network
+  save(wallet)
+}
+
 const serverOf = (wallet?: Wallet): Server => ({
   url: (flag('--server') ?? wallet?.server ?? DEFAULT_SERVER).replace(/\/$/, ''),
 })
@@ -163,6 +174,7 @@ async function pairCommand() {
   }
   save(wallet)
   const budget = `${cash(detail.amount)} ${per(detail.period)} in ${currencyOf(detail.token).symbol}, until ${day(detail.expiry)}`
+  const money = paired.pot.network === 'testnet' ? 'test money on Tempo testnet' : 'real money'
   out(
     {
       pot: paired.pot,
@@ -173,7 +185,7 @@ async function pairCommand() {
       fingerprint: fingerprint(address),
     },
     [
-      `Paired with the pot "${paired.pot.name}".`,
+      `Paired with the pot "${paired.pot.name}". It holds ${money}.`,
       `The members set your budget: ${budget}.`,
       `Your key: ${fingerprint(address)} (${address})`,
       'The members must approve it on their phones. They can compare the key above with what they see.',
@@ -198,6 +210,7 @@ async function pairCommand() {
 async function statusCommand() {
   const wallet = load()
   const s = await status(serverOf(wallet), wallet.key)
+  know(wallet, s)
   const symbol = currencyOf(s.token).symbol
   const state =
     s.status === 'active'
@@ -210,7 +223,7 @@ async function statusCommand() {
           ? 'revoked. You cannot spend from this pot.'
           : 'turned down. Ask the members for a new pairing link.'
   out({ ...s }, [
-    `${s.pot.name} (${symbol}): ${state}`,
+    `${s.pot.name} (${symbol} on ${s.pot.network}): ${state}`,
     ...s.boosts.map(
       (b) =>
         `One-time ${fingerprint(b.key)}: ${b.remaining === null ? cash(b.amount) : left(b.remaining)} of ${cash(b.amount)} left, until ${clock(b.expiry)}.`,
@@ -241,7 +254,7 @@ async function payCommand() {
     const paid = await pay(wallet, to, amount, { token: flag('--token'), memo: flag('--memo') })
     out({ ...paid, to, amount }, [
       `Paid ${cash(amount)} ${currencyOf(wallet.token).symbol} to ${to} from "${wallet.pot.name}"${paid.boost ? ' with a one-time key' : ''}.`,
-      `Transaction ${paid.hash}`,
+      `Transaction ${explorer(networkOf(wallet))}/tx/${paid.hash}`,
     ])
   } catch (error) {
     if (error instanceof AgentError && error.code === 'limit') overLimit(error, wallet, amount)
@@ -319,6 +332,7 @@ async function fetchCommand() {
 async function tempoCommand() {
   const wallet = load()
   const s = await status(serverOf(wallet), wallet.key)
+  know(wallet, s)
   if (s.status !== 'active') fail('The members have not approved the budget yet.')
   const real = process.env.TEMPO_BIN ?? join(homedir(), '.tempo', 'bin', 'tempo')
   if (!existsSync(real)) fail(`The Tempo CLI is not at ${real}. Install it, or set TEMPO_BIN.`)
@@ -330,46 +344,17 @@ async function tempoCommand() {
   if (!existsSync(bin)) symlinkSync(dirname(real), bin)
   const address = privateKeyToAccount(wallet.key).address
   const store = join(home, '.tempo', 'wallet', 'store.json')
-  writeFileSync(
-    store,
-    JSON.stringify({
-      'tempo-cli.store': {
-        state: {
-          accounts: [{ address: wallet.pot.address }],
-          activeAccount: 0,
-          accessKeys: [
-            {
-              address,
-              access: wallet.pot.address,
-              chainId: TESTNET,
-              expiry: s.expiry,
-              keyType: 'secp256k1',
-              privateKey: wallet.key,
-              limits: [
-                {
-                  token: wallet.token,
-                  limit: parseUnits(s.amount, decimals).toString(),
-                  period: s.period,
-                },
-              ],
-            },
-          ],
-          chainId: TESTNET,
-        },
-        version: 0,
-      },
-    }),
-    { mode: 0o600 },
-  )
+  writeFileSync(store, JSON.stringify(tempoStore(wallet, s)), { mode: 0o600 })
   chmodSync(store, 0o600)
   const script = join(home, 'tempo')
   writeFileSync(script, `#!/bin/sh\nHOME='${home}' exec '${join(bin, 'tempo')}' "$@"\n`, {
     mode: 0o700,
   })
   chmodSync(script, 0o700)
-  out({ pot: wallet.pot, key: address, tempo: script, network: 'testnet' }, [
+  const network = networkOf(wallet)
+  out({ pot: wallet.pot, key: address, tempo: script, network }, [
     `The Tempo CLI at ${script} pays from "${wallet.pot.name}" with this agent's budget: ${budgetLine(s)}.`,
-    `Use it with --network testnet, for example: ${script} request --network testnet <url>`,
+    `Use it with --network ${network}, for example: ${script} request --network ${network} <url>`,
     `For Fission: export FISSION_TEMPO=${script}`,
   ])
 }

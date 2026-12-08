@@ -17,7 +17,8 @@ import {
 } from 'viem'
 import { privateKeyToAddress } from 'viem/accounts'
 import { cash, DAY, durations, periods } from '../shared/agents'
-import { currencies, decimals, isGlaze } from '../shared/money'
+import { currenciesOn, decimals, isGlaze } from '../shared/money'
+import { isNetwork, type Network } from '../shared/network'
 import { signInHash } from '../shared/signin'
 import type {
   Address,
@@ -52,7 +53,7 @@ export const schema = `
     id TEXT PRIMARY KEY, name TEXT NOT NULL, status TEXT NOT NULL, demo INTEGER NOT NULL,
     creator_token TEXT NOT NULL, address TEXT, config TEXT, threshold INTEGER NOT NULL,
     created_at INTEGER NOT NULL, color TEXT NOT NULL DEFAULT 'cream',
-    kind TEXT NOT NULL DEFAULT 'group'
+    kind TEXT NOT NULL DEFAULT 'group', network TEXT NOT NULL DEFAULT 'testnet'
   );
   CREATE TABLE IF NOT EXISTS members (
     pot_id TEXT NOT NULL, address TEXT NOT NULL, name TEXT NOT NULL, weight INTEGER NOT NULL,
@@ -100,6 +101,7 @@ type PotRow = {
   name: string
   status: Pot['status']
   demo: number
+  network: Network
   creator_token: string
   address: Address | null
   config: string | null
@@ -284,18 +286,24 @@ export function createApi(
     submit?: typeof chain.submit
     /** Gives a pot test money. Tests pass one that sends nothing. */
     fund?: typeof chain.fund
+    /** The network of a new pot that names none. Default testnet. */
+    network?: Network
+    /** Whether a network has the accounts that a pot is. Tests pass one that asks no node. */
+    live?: typeof chain.live
     /** How long to wait before a submission is tried again. Default 4 seconds. */
     retryMs?: number
     /** The secret that binds the paid demo's challenges. Without it the demo is off. */
     mppSecret?: string
   } = {},
 ) {
-  // Stores made before pots had a colour, or members a token, gain the column here. Nothing
-  // reads `kind` now, nor the `bounties` and `claims` tables that an old store can hold: pots
-  // once had bounties.
+  // Stores made before pots had a colour or a network, or members a token, gain the column
+  // here. Every pot of such a store is on testnet, the one network there was. Nothing reads
+  // `kind` now, nor the `bounties` and `claims` tables that an old store can hold: pots once
+  // had bounties.
   for (const column of [
     "pots ADD COLUMN color TEXT NOT NULL DEFAULT 'cream'",
     "pots ADD COLUMN kind TEXT NOT NULL DEFAULT 'group'",
+    "pots ADD COLUMN network TEXT NOT NULL DEFAULT 'testnet'",
     'members ADD COLUMN token TEXT',
   ]) {
     try {
@@ -349,10 +357,10 @@ export function createApi(
   // Balances change only when a transaction lands, so a short cache is enough.
   type Held = { token: Address; amount: string }[]
   const balances = new Map<string, { at: number; value: Held | null }>()
-  async function balancesOf(address: Address) {
+  async function balancesOf(network: Network, address: Address) {
     const hit = balances.get(address)
     if (hit && Date.now() - hit.at < 2500) return hit.value
-    const value = await chain.balances(address).catch(() => hit?.value ?? null)
+    const value = await chain.balances(network, address).catch(() => hit?.value ?? null)
     balances.set(address, { at: Date.now(), value })
     return value
   }
@@ -360,10 +368,12 @@ export function createApi(
   // What an agent's key can still spend changes only when it pays, so a short cache is enough.
   type Limit = Awaited<ReturnType<typeof chain.remaining>>
   const limits = new Map<string, { at: number; value: Limit | null }>()
-  async function limitOf(address: Address, key: Address, token: Address) {
+  async function limitOf(network: Network, address: Address, key: Address, token: Address) {
     const hit = limits.get(key)
     if (hit && Date.now() - hit.at < 2500) return hit.value
-    const value = await chain.remaining(address, key, token).catch(() => hit?.value ?? null)
+    const value = await chain
+      .remaining(network, address, key, token)
+      .catch(() => hit?.value ?? null)
     limits.set(key, { at: Date.now(), value })
     return value
   }
@@ -409,7 +419,7 @@ export function createApi(
   async function agentsOf(pot: PotRow, rows: AgentRow[]): Promise<Agent[]> {
     const left = (row: AgentRow) =>
       pot.address && row.key && live(row)
-        ? limitOf(pot.address, row.key, row.token)
+        ? limitOf(pot.network, pot.address, row.key, row.token)
         : Promise.resolve(null)
     return Promise.all(
       rows.map(async (agent) => {
@@ -462,7 +472,7 @@ export function createApi(
       potId,
     ) as ProposalRow[]
     const [held, agents] = await Promise.all([
-      row.address ? balancesOf(row.address) : null,
+      row.address ? balancesOf(row.network, row.address) : null,
       // The newest agents, refused ones aside: those never held a key.
       agentsOf(
         row,
@@ -496,6 +506,7 @@ export function createApi(
       name: row.name,
       status: row.status,
       demo: row.demo === 1,
+      network: row.network,
       address: row.address,
       threshold: row.threshold,
       config: row.config ? JSON.parse(row.config) : null,
@@ -642,6 +653,7 @@ export function createApi(
     sending.add(proposalId)
     try {
       const { hash, ok } = await (options.submit ?? chain.submit)(
+        row.network,
         row.address!,
         JSON.parse(row.config!),
         proposal.wire,
@@ -665,7 +677,9 @@ export function createApi(
       if (count > 1 && landed(message)) {
         // An earlier try got through and only its answer was lost. Tempo's record of that
         // try says how it ended: a transaction that reverted uses its nonce too.
-        const records = await Promise.all(hashes.map((h) => chain.receipt(h).catch(() => null)))
+        const records = await Promise.all(
+          hashes.map((h) => chain.receipt(row.network, h).catch(() => null)),
+        )
         const record = records.find((r) => r !== null)
         if (record) close(record.hash, record.ok)
         else if (count < MAX_TRIES) again()
@@ -692,6 +706,22 @@ export function createApi(
   }
 
   const limit = limiter()
+
+  // The network of a new pot that names none.
+  const usual = options.network ?? 'testnet'
+
+  // Tempo turns on the accounts that a pot is with an upgrade, one network at a time. Testnet
+  // has them. A network that has them keeps them, so each is asked until it says yes.
+  const ready = new Set<Network>(['testnet'])
+
+  /** Refuses a new pot on a network that cannot hold one yet. */
+  async function takesPots(network: Network) {
+    if (ready.has(network)) return
+    const has = await (options.live ?? chain.live)(network).catch(() => null)
+    if (has === null) throw new Refusal('Tempo did not answer. Try again.', 409)
+    if (!has) throw new Refusal(`Tempo ${network} cannot hold a pot yet.`, 409)
+    ready.add(network)
+  }
 
   // A key proves itself by its signature of the sign-in hash of a challenge. A challenge
   // lasts five minutes and is answered once. One that was made for an address is for that
@@ -848,18 +878,24 @@ export function createApi(
     // Both are checked before anything is stored, so a refused request leaves no pot.
     const name = named(body.name, 32)
     const member = newMember(body.member ?? {})
+    // A demo pot takes test money, so it is on testnet whatever a new pot is on.
+    const network = body.network ?? (body.demo ? 'testnet' : usual)
+    if (!isNetwork(network)) throw new Refusal('The network is testnet or mainnet.')
+    if (body.demo && network !== 'testnet') throw new Refusal('A demo pot is on testnet.')
+    await takesPots(network)
     // A browser key proves itself in the same request, so its device has the token at once.
     const memberToken = proof(body, member.address) ? id(24) : null
     const potId = id(10)
     const creatorToken = id(24)
     db.run(
-      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?)",
+      "INSERT INTO pots (id, name, status, demo, creator_token, threshold, created_at, color, network) VALUES (?, ?, 'lobby', ?, ?, 1, ?, ?, ?)",
       potId,
       name,
       body.demo ? 1 : 0,
       creatorToken,
       Date.now(),
       isGlaze(body.color) ? body.color : 'cream',
+      network,
     )
     addMember(potId, member, 'active', memberToken)
     // A pot opened from a chat's setup link lives in that chat.
@@ -868,6 +904,9 @@ export function createApi(
   })
 
   api.get('/pots/:id', async (c) => c.json(await view(c.req.param('id'))))
+
+  // The network of a new pot, so the web app can say which money the pot will hold.
+  api.get('/network', (c) => c.json({ network: usual }))
 
   // The preview of a pot's link, or of a link to one of its requests.
   api.get('/pots/:id/card', async (c) =>
@@ -1004,7 +1043,7 @@ export function createApi(
     if (row.address && !row.demo) {
       // Read the balance again, not from the short cache.
       balances.delete(row.address)
-      const held = await balancesOf(row.address)
+      const held = await balancesOf(row.network, row.address)
       if (!held)
         throw new Refusal('Tempo did not answer, so the balance is not known. Try again.', 409)
       const total = held.reduce((sum, b) => sum + BigInt(b.amount), 0n)
@@ -1117,9 +1156,10 @@ export function createApi(
       if (typeof to !== 'string' || !isAddress(to))
         throw new Refusal('The recipient address is not valid.')
       const amount = amountOf(body.amount)
-      const token = body.token ?? currencies[0]!.token
+      const held = currenciesOn(row.network)
+      const token = body.token ?? held[0]!.token
       if (typeof token !== 'string') throw new Refusal('The currency address is not valid.')
-      const currency = currencies.find((c) => same(c.token, token))
+      const currency = held.find((c) => same(c.token, token))
       if (!currency) throw new Refusal('The pot does not hold that currency.')
       const memo = body.memo ?? ''
       if (typeof memo !== 'string') throw new Refusal('Send the memo as text.')
@@ -1131,7 +1171,7 @@ export function createApi(
         token: currency.token,
         ...(asker ? { asker } : {}),
       }
-      prepare = () => chain.preparePayment(address, saved, to, amount, currency.token)
+      prepare = () => chain.preparePayment(row.network, address, saved, to, amount, currency.token)
     } else {
       let next: Owner[]
       let threshold = row.threshold
@@ -1178,7 +1218,7 @@ export function createApi(
       })
       if (twin) throw new Refusal('The same request is already open.', 409)
       detail = { owners: next, threshold, summary }
-      prepare = () => chain.prepareUpdate(address, saved, { owners: next, threshold })
+      prepare = () => chain.prepareUpdate(row.network, address, saved, { owners: next, threshold })
     }
     return lodge(row, by, kind, detail, prepare)
   }
@@ -1284,7 +1324,7 @@ export function createApi(
       const detail: RevokeDetail = { agent: agent.name, key: a.key! }
       made.push(
         await lodge(row, by, 'revoke', detail, () =>
-          chain.prepareKeychain(row.address!, saved, 'revoke', detail, agent.token),
+          chain.prepareKeychain(row.network, row.address!, saved, 'revoke', detail, agent.token),
         ),
       )
     }
@@ -1327,8 +1367,12 @@ export function createApi(
     // With no name, the agent names itself when it pairs.
     const name = body.name === undefined || body.name === '' ? '' : named(body.name, 24)
     const amount = amountOf(body.amount)
-    const token = body.token ?? currencies[0]!.token
-    const currency = currencies.find((c) => same(c.token, token))
+    // A budget is in a currency of the pot's network: a key's limit in a token that the pot
+    // cannot hold would spend nothing.
+    const held = currenciesOn(row.network)
+    const token = body.token ?? held[0]!.token
+    if (typeof token !== 'string') throw new Refusal('The currency address is not valid.')
+    const currency = held.find((c) => same(c.token, token))
     if (!currency) throw new Refusal('The pot does not hold that currency.')
     const period = Number(body.period)
     if (!periods.includes(period)) throw new Refusal('Pick a day or a week.')
@@ -1422,7 +1466,14 @@ export function createApi(
     let proposalId: string
     try {
       proposalId = await lodge(row, agent.by, 'budget', detail, () =>
-        chain.prepareKeychain(row.address!, JSON.parse(row.config!), 'budget', detail, agent.token),
+        chain.prepareKeychain(
+          row.network,
+          row.address!,
+          JSON.parse(row.config!),
+          'budget',
+          detail,
+          agent.token,
+        ),
       )
     } catch (error) {
       db.run('UPDATE agents SET code = ?, key = NULL WHERE id = ?', body.code, agent.id)
@@ -1438,7 +1489,7 @@ export function createApi(
     )
     await bot?.show(proposalId)
     return c.json({
-      pot: { id: row.id, name: row.name, address: row.address },
+      pot: { id: row.id, name: row.name, address: row.address, network: row.network },
       agent: { id: agent.id, status: 'asked' },
       proposal: { id: proposalId, kind: 'budget', detail },
     })
@@ -1456,7 +1507,7 @@ export function createApi(
     ) as AgentRow[]
     return c.json({
       status: agent.status,
-      pot: { id: row.id, name: row.name, address: row.address },
+      pot: { id: row.id, name: row.name, address: row.address, network: row.network },
       name: agent.name,
       token: agent.token,
       amount: agent.amount,
@@ -1546,7 +1597,14 @@ export function createApi(
     let proposalId: string
     try {
       proposalId = await lodge(row, agent.key!, 'boost', detail, () =>
-        chain.prepareKeychain(row.address!, JSON.parse(row.config!), 'boost', detail, agent.token),
+        chain.prepareKeychain(
+          row.network,
+          row.address!,
+          JSON.parse(row.config!),
+          'boost',
+          detail,
+          agent.token,
+        ),
       )
     } catch (error) {
       db.run('DELETE FROM agents WHERE id = ?', boostId)
@@ -1578,7 +1636,7 @@ export function createApi(
     // else would take the owner's place in the store and fail later, at Tempo.
     let digest = digests.get(proposal.id)
     if (!digest) {
-      digest = await chain.approvalDigest(proposal.wire).catch((error) => {
+      digest = await chain.approvalDigest(row.network, proposal.wire).catch((error) => {
         console.error(error)
         throw new Refusal(
           'Tempo did not answer, so the approval could not be checked. Try again.',
@@ -1610,7 +1668,8 @@ export function createApi(
     if (!proposal?.tx_hash) throw new Refusal('This proposal has no transaction.', 404)
     let receipt = receipts.get(proposal.tx_hash)
     if (!receipt) {
-      receipt = (await chain.receipt(proposal.tx_hash)) ?? undefined
+      const { network } = potRow(proposal.pot_id)
+      receipt = (await chain.receipt(network, proposal.tx_hash)) ?? undefined
       if (!receipt) throw new Refusal('Tempo does not have this transaction yet.', 404)
       receipts.set(proposal.tx_hash, receipt)
     }

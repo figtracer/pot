@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isAddress } from 'viem'
 import { cash, describeAgent, isAgentKind } from '../../shared/agents'
-import { currencies, currencyOf, type Glaze } from '../../shared/money'
+import { currencies, currenciesOn, currencyOf, type Glaze } from '../../shared/money'
+import { explorer } from '../../shared/network'
 import type {
   BoostDetail,
   ConfigDetail,
@@ -14,7 +15,7 @@ import type {
   Proposal,
 } from '../../shared/types'
 import { AgentSheet, agentMeta, Agents } from './agents'
-import { api, dollars, explorer, forget, known, remember, short, usd } from './api'
+import { api, dollars, forget, known, remember, short, usd } from './api'
 import {
   act,
   createLocal,
@@ -452,7 +453,10 @@ function Lobby({ pot, busy, run, say, go }: Props) {
       ) : null}
       <p className="fine">
         The pot gets its address when it starts. Friends can still join later, if the members
-        approve.
+        approve.{' '}
+        {pot.network === 'testnet'
+          ? 'It is on Tempo testnet, so its money is test money.'
+          : 'It holds real money.'}
       </p>
       <button className="quiet" onClick={() => setLeaving(true)}>
         {creatorToken ? 'Delete this pot' : 'Remove from my list'}
@@ -579,6 +583,8 @@ function Open({ pot, busy, run, say, go }: Props) {
   const me = mine.find((k) => k.self)
   const active = pot.members.filter((m) => m.status === 'active')
   const pending = pot.members.filter((m) => m.status === 'pending')
+  // How the pot's network reads where money comes in. Only testnet needs its name said.
+  const tempo = pot.network === 'testnet' ? 'Tempo testnet' : 'Tempo'
   const voters = mine.filter((k) => k.status === 'active')
   const proposer = voters.find((k) => k.self) ?? voters[0]
   const listed = known().find((p) => p.id === pot.id)
@@ -707,7 +713,7 @@ function Open({ pot, busy, run, say, go }: Props) {
   const sendable = /^\d{1,9}(\.\d{1,6})?$/.test(adding) && Number(adding) > 0
   const sendIn = () =>
     run('Waiting for Tempo Wallet…', async () => {
-      await send({
+      await send(pot.network, {
         amount: adding,
         to: pot.address!,
         token: sending.token,
@@ -726,8 +732,8 @@ function Open({ pot, busy, run, say, go }: Props) {
       return api(`/pots/${pot.id}`)
     })
   useEffect(() => {
-    if (sheet === 'add' && !pot.demo) void prepare().catch(() => {})
-  }, [sheet, pot.demo])
+    if (sheet === 'add' && !pot.demo) void prepare(pot.network).catch(() => {})
+  }, [sheet, pot.demo, pot.network])
 
   const ask = (key: HeldKey) => {
     setSheet(null)
@@ -1008,7 +1014,7 @@ function Open({ pot, busy, run, say, go }: Props) {
               </p>
               <AddressBox address={pot.address!} say={say} />
               <ul className="held held-sheet">
-                {currencies.map((c) => (
+                {currenciesOn(pot.network).map((c) => (
                   <li key={c.token}>
                     <i style={{ background: c.color }} />
                     {c.symbol}
@@ -1036,7 +1042,7 @@ function Open({ pot, busy, run, say, go }: Props) {
                 />
               </label>
               <div className="picks">
-                {currencies.map((c) => (
+                {currenciesOn(pot.network).map((c) => (
                   <button
                     key={c.token}
                     data-on={same(c.token, sending.token)}
@@ -1054,8 +1060,13 @@ function Open({ pot, busy, run, say, go }: Props) {
                 Tempo Wallet opens with the amount and this pot's address. You approve the transfer
                 there. Anyone can add money, not only members.
               </p>
-              <p className="fine">Or send {sending.symbol} on Tempo to the pot's address:</p>
+              <p className="fine">
+                Or send {sending.symbol} on {tempo} to the pot's address:
+              </p>
               <AddressBox address={pot.address!} say={say} />
+              {pot.network === 'testnet' ? (
+                <p className="fine">This pot is on Tempo testnet. Its money is test money.</p>
+              ) : null}
             </>
           )}
         </Sheet>
@@ -1210,11 +1221,15 @@ function Open({ pot, busy, run, say, go }: Props) {
           <Telegram chat={pot.chat} />
           {/* The pot on Tempo: one account that the members sign for together. */}
           <p className="address-line">
-            <span>Multisig account on Tempo</span>
+            <span>Multisig account on {tempo}</span>
             <button onClick={() => copy(pot.address!, say, 'Address')} title="Copy the address">
               {short(pot.address!)}
             </button>
-            <a href={`${explorer}/address/${pot.address}`} target="_blank" rel="noreferrer">
+            <a
+              href={`${explorer(pot.network)}/address/${pot.address}`}
+              target="_blank"
+              rel="noreferrer"
+            >
               explorer ↗
             </a>
           </p>

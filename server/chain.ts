@@ -1,15 +1,26 @@
 // Everything the server does on Tempo. It holds no member key: it prepares
 // requests, combines the members' approvals and submits them. Its one key of
 // its own is the tap, which holds test money and gives pots their share.
+//
+// A pot is on one network, so each call that reaches Tempo names that network.
 
 import * as Derived from 'ox/Address'
 import * as PublicKey from 'ox/PublicKey'
 import { SignatureEnvelope } from 'ox/tempo'
 import { concat, getAddress, isAddressEqual, keccak256, parseUnits, zeroAddress } from 'viem'
 import { generatePrivateKey, toAccount } from 'viem/accounts'
-import { Account, AccountConfig, Actions, createClient, P256, Transaction } from 'viem/tempo'
+import {
+  Account,
+  AccountConfig,
+  Actions,
+  Addresses,
+  createClient,
+  P256,
+  Transaction,
+} from 'viem/tempo'
 import { decode, encode } from '../shared/wire'
-import { currencies, decimals } from '../shared/money'
+import { currencies, currenciesOn, decimals } from '../shared/money'
+import { chains, type Network } from '../shared/network'
 import { keychainCall } from '../shared/rebuild'
 import type {
   Address,
@@ -22,7 +33,19 @@ import type {
 
 const token = currencies[0]!.token
 
-export const client = createClient({ feeToken: token, testnet: true })
+const connect = (network: Network) => createClient({ chain: chains[network], feeToken: token })
+
+export const clients: Record<Network, ReturnType<typeof connect>> = {
+  testnet: connect('testnet'),
+  mainnet: connect('mainnet'),
+}
+
+/**
+ * Whether a network has configurable accounts, which a pot is. Tempo turns them on with an
+ * upgrade, and from then on their precompile has code, as every active precompile does.
+ */
+export const live = async (network: Network) =>
+  Boolean(await clients[network].getCode({ address: Addresses.configurableAccount }))
 
 export type SavedConfig = ReturnType<typeof AccountConfig.toRpc>
 
@@ -52,12 +75,13 @@ function open(address: Address, saved: SavedConfig) {
 }
 
 async function prepare(
+  network: Network,
   address: Address,
   saved: SavedConfig,
   call: { to: Address; data: string },
   feeToken: Address = token,
 ) {
-  const request = await client.prepareTransactionRequest({
+  const request = await clients[network].prepareTransactionRequest({
     account: open(address, saved),
     // Raw calls only, so each member's device decodes what it signs.
     calls: [{ to: call.to, data: call.data as `0x${string}` }],
@@ -70,6 +94,7 @@ async function prepare(
 
 /** A payment in one currency. Its fee is paid in the same currency. */
 export function preparePayment(
+  network: Network,
   address: Address,
   saved: SavedConfig,
   to: Address,
@@ -81,10 +106,11 @@ export function preparePayment(
     to,
     token: currency,
   })
-  return prepare(address, saved, call, currency)
+  return prepare(network, address, saved, call, currency)
 }
 
 export function prepareUpdate(
+  network: Network,
   address: Address,
   saved: SavedConfig,
   next: { owners: Owner[]; threshold: number },
@@ -93,7 +119,7 @@ export function prepareUpdate(
     currentConfig: AccountConfig.fromRpc(saved),
     nextConfig: next,
   })
-  return prepare(address, saved, call)
+  return prepare(network, address, saved, call)
 }
 
 /**
@@ -101,21 +127,22 @@ export function prepareUpdate(
  * paid in `feeToken`, the currency of the agent's budget.
  */
 export function prepareKeychain(
+  network: Network,
   address: Address,
   saved: SavedConfig,
   kind: 'budget' | 'boost' | 'revoke',
   detail: BudgetDetail | BoostDetail | RevokeDetail,
   feeToken: Address,
 ) {
-  return prepare(address, saved, keychainCall(kind, detail), feeToken)
+  return prepare(network, address, saved, keychainCall(kind, detail), feeToken)
 }
 
 /**
  * What an agent's key can still spend of `token` from the pot, in base units, and when its
  * period ends, in Unix seconds. A one-time limit has no period end.
  */
-export async function remaining(address: Address, key: Address, token: Address) {
-  const read = await Actions.accessKey.getRemainingLimit(client, {
+export async function remaining(network: Network, address: Address, key: Address, token: Address) {
+  const read = await Actions.accessKey.getRemainingLimit(clients[network], {
     account: address,
     accessKey: key,
     token,
@@ -133,12 +160,13 @@ export function updated(saved: SavedConfig, next: { owners: Owner[]; threshold: 
 
 /** Submits a prepared request with the approvals that the threshold needs. */
 export async function submit(
+  network: Network,
   address: Address,
   saved: SavedConfig,
   wire: string,
   signatures: string[],
 ) {
-  return send({
+  return send(network, {
     ...decode(wire),
     // The account object does not survive JSON, so attach it again.
     account: open(address, saved),
@@ -151,14 +179,15 @@ export async function submit(
  * error page after it took the transaction, so the hash is made before the request goes and
  * a failed send looks for what Tempo recorded.
  */
-async function send(request: object) {
+async function send(network: Network, request: object) {
+  const client = clients[network]
   const serializedTransaction = (await client.signTransaction(request as never)) as `0x${string}`
   const hash = keccak256(serializedTransaction)
   try {
     const mined = await client.sendRawTransactionSync({ serializedTransaction })
     return { hash: mined.transactionHash, ok: mined.status === 'success' }
   } catch (error) {
-    const landed = await receipt(hash).catch(() => null)
+    const landed = await receipt(network, hash).catch(() => null)
     if (landed) return { hash, ok: landed.ok }
     // The caller keeps the hash, in case a later try shows that this one landed.
     throw Object.assign(error as object, { hash })
@@ -170,7 +199,7 @@ async function send(request: object) {
  * inside `signTransaction`, so the same call runs here with an account that signs nothing: it
  * repeats the steps of viem's Tempo account and keeps the digest.
  */
-export async function approvalDigest(wire: string) {
+export async function approvalDigest(network: Network, wire: string) {
   let digest: `0x${string}` | undefined
   const refuse = async () => {
     throw new Error('This account only reads what an owner signs.')
@@ -203,7 +232,7 @@ export async function approvalDigest(wire: string) {
       return '0x'
     },
   })
-  await client.signTransaction({ ...decode(wire), account: probe } as never)
+  await clients[network].signTransaction({ ...decode(wire), account: probe } as never)
   return digest!
 }
 
@@ -260,12 +289,13 @@ export function passkeySignature(publicKey: string, answer: unknown) {
   }
 }
 
-/** The pot's balance in every currency, in base units. */
-export async function balances(address: Address) {
+/** The pot's balance in every currency of its network, in base units. */
+export async function balances(network: Network, address: Address) {
+  const held = currenciesOn(network)
   const amounts = await Promise.all(
-    currencies.map((c) => client.token.getBalance({ account: address, token: c.token })),
+    held.map((c) => clients[network].token.getBalance({ account: address, token: c.token })),
   )
-  return currencies.map((c, i) => ({ token: c.token, amount: amounts[i]!.amount.toString() }))
+  return held.map((c, i) => ({ token: c.token, amount: amounts[i]!.amount.toString() }))
 }
 
 /** Test dollars of each currency that a pot gets at one time. */
@@ -274,24 +304,24 @@ const GRANT = parseUnits('400', decimals)
 export const newTap = generatePrivateKey
 
 /**
- * Gives a pot test money, and says whether the transfer succeeded. The faucet pays a million
- * of each dollar, which no group holds, so it fills the tap and the tap pays the pot a likely
- * amount.
+ * Gives a pot test money, and says whether the transfer succeeded. Only testnet has a faucet.
+ * It pays a million of each dollar, which no group holds, so it fills the tap and the tap pays
+ * the pot a likely amount.
  */
 export async function fund(address: Address, tap: `0x${string}`) {
   const account = Account.fromSecp256k1(tap)
-  const held = await balances(account.address)
+  const held = await balances('testnet', account.address)
   if (held.some((b) => BigInt(b.amount) < GRANT * 2n))
-    await Actions.faucet.fundSync(client, { account: account.address })
-  const request = await client.prepareTransactionRequest({
+    await Actions.faucet.fundSync(clients.testnet, { account: account.address })
+  const request = await clients.testnet.prepareTransactionRequest({
     account,
-    calls: currencies.map((c) =>
-      Actions.token.transfer.call({ amount: GRANT, to: address, token: c.token }),
+    calls: held.map((b) =>
+      Actions.token.transfer.call({ amount: GRANT, to: address, token: b.token }),
     ),
     // Its own nonce sequence, so two pots can fill at the same time.
     nonceKey: BigInt(P256.randomPrivateKey()) >> 8n,
   } as never)
-  return (await send({ ...request, account })).ok
+  return (await send('testnet', { ...request, account })).ok
 }
 
 // Where Tempo collects the fee, and the topic of a token transfer.
@@ -301,8 +331,8 @@ const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523
 type RawLog = { address: Address; topics: string[]; data: string; blockTimestamp?: string }
 
 /** What Tempo recorded for a landed transaction: its block, its time and its fee. */
-export async function receipt(hash: string): Promise<Receipt | null> {
-  const raw = (await client.request({
+export async function receipt(network: Network, hash: string): Promise<Receipt | null> {
+  const raw = (await clients[network].request({
     method: 'eth_getTransactionReceipt',
     params: [hash],
   } as never)) as { blockNumber: string; status: string; logs: RawLog[] } | null

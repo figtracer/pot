@@ -4,8 +4,9 @@
 
 import { useEffect, useState } from 'react'
 import { currencyOf } from '../../shared/money'
+import { explorer } from '../../shared/network'
 import type { Member, Pot, Proposal, Receipt as Recorded } from '../../shared/types'
-import { api, dollars, explorer, short } from './api'
+import { api, dollars, short } from './api'
 import type { Key } from './keys'
 import { Button } from './ui'
 
@@ -258,7 +259,7 @@ export function Receipt({ pot, proposal }: { pot: Pot; proposal: Proposal }) {
       </dl>
       <a
         className="chip"
-        href={`${explorer}/tx/${proposal.txHash}`}
+        href={`${explorer(pot.network)}/tx/${proposal.txHash}`}
         target="_blank"
         rel="noreferrer"
       >

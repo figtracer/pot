@@ -14,7 +14,9 @@ import { Account, Actions, createClient, P256 } from 'viem/tempo'
 import * as agentTool from '../agent/lib'
 import { createApi, type Db, schema } from '../server/app'
 import { cardOf } from '../server/card'
+import * as chain from '../server/chain'
 import { cash, left } from '../shared/agents'
+import { currenciesOn } from '../shared/money'
 import { keychainCall, matches } from '../shared/rebuild'
 import { signInHash } from '../shared/signin'
 import type { BoostDetail, BudgetDetail, Pot, Proposal, RevokeDetail } from '../shared/types'
@@ -159,7 +161,7 @@ test('an agent spends within its budget, asks for more, and stops when revoked',
   const agentKey = generatePrivateKey()
   const agent = privateKeyToAccount(agentKey).address
   const paired = await agentTool.pair(server, code, agentKey, 'Mallory')
-  expect(paired.pot).toEqual({ id, name: 'Agents', address: pot.address! })
+  expect(paired.pot).toEqual({ id, name: 'Agents', address: pot.address!, network: 'testnet' })
   expect(paired.proposal.detail).toMatchObject({
     agent: 'Claude',
     key: agent,
@@ -468,7 +470,7 @@ test.skipIf(Boolean(remote))(
 )
 
 test('a device rebuilds each field of a request for an agent key', () => {
-  const pot = { config: null } as unknown as Pot
+  const pot = { config: null, network: 'testnet' } as unknown as Pot
   const key = privateKeyToAccount(generatePrivateKey()).address
   const other = privateKeyToAccount(generatePrivateKey()).address
   const budget: BudgetDetail = {
@@ -594,4 +596,144 @@ test("an agent's request reads the same on the page, in a preview and in the cha
     '$0.000001',
   ])
   expect([left('3749235'), left('5000000'), left('9999')]).toEqual(['$3.74', '$5', '$0'])
+})
+
+test('an agent budget on a mainnet pot is in mainnet money and is prepared on mainnet', async () => {
+  // A store of its own, on a server whose new pots are on mainnet. Tempo's mainnet is faked
+  // live, so the pot can be made before the upgrade.
+  const store = new Database(':memory:')
+  store.exec(schema)
+  const mainDb: Db = {
+    all: (sql, ...params) => store.query(sql).all(...bind(params)) as never,
+    get: (sql, ...params) => store.query(sql).get(...bind(params)) as never,
+    run: (sql, ...params) => void store.query(sql).run(...bind(params)),
+  }
+  const main = new Hono().route(
+    '/api',
+    createApi(mainDb, { network: 'mainnet', live: async () => true }),
+  )
+  const reach = ((input: RequestInfo | URL, init?: RequestInit) =>
+    main.fetch(new Request(input, init))) as typeof fetch
+  const mainServer: agentTool.Server = { url: 'http://pot.test', fetch: reach }
+  const post = async <T = Pot>(path: string, body: unknown): Promise<T> => {
+    const response = await reach(`http://pot.test/api${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const json = (await response.json()) as { error?: string }
+    if (!response.ok) throw Object.assign(new Error(json.error), { status: response.status })
+    return json as T
+  }
+
+  const ana = person('Ana')
+  const { id, creatorToken } = await post<{ id: string; creatorToken: string }>('/pots', {
+    member: ana.member,
+    name: 'Real',
+  })
+  const { challenge } = await post<{ challenge: `0x${string}` }>('/challenge', {
+    address: ana.address,
+  })
+  const { tokens } = await post<{ tokens: Record<string, string> }>('/tokens', {
+    address: ana.address,
+    challenge,
+    signature: await ana.key.sign({ hash: signInHash(challenge) }),
+  })
+  Object.assign(ana.tokens, tokens)
+  const pot = await post(`/pots/${id}/seal`, { threshold: 1, creatorToken })
+  expect(pot.network).toBe('mainnet')
+
+  // A budget is in a currency of the pot's network: alphaUSD is testnet's alone.
+  const budget = { ...as(ana, id), name: 'Claude', amount: '5', period: 86_400, days: 30 }
+  await expect(post(`/pots/${id}/agents`, { ...budget, token: alpha })).rejects.toMatchObject({
+    message: 'The pot does not hold that currency.',
+  })
+  const usdce = currenciesOn('mainnet').find((c) => c.symbol === 'USDC.e')!
+  const made = await post<Pot & { pairing: { id: string; code: string } }>(`/pots/${id}/agents`, {
+    ...budget,
+    token: usdce.token,
+  })
+  expect(made.agents[0]).toMatchObject({ status: 'pairing', token: usdce.token })
+
+  // The budget's request is prepared by the mainnet client, never by the testnet one. The
+  // fake node refuses, as mainnet does before the upgrade, and the refusal is clean: no
+  // request is made, and the pairing link can be answered again.
+  const asked: string[] = []
+  const real = {
+    mainnet: chain.clients.mainnet.prepareTransactionRequest,
+    testnet: chain.clients.testnet.prepareTransactionRequest,
+  }
+  for (const network of ['mainnet', 'testnet'] as const)
+    chain.clients[network].prepareTransactionRequest = (async () => {
+      asked.push(network)
+      throw new Error('The node does not know this account.')
+    }) as never
+  try {
+    await expect(
+      agentTool.pair(mainServer, made.pairing.code, generatePrivateKey()),
+    ).rejects.toMatchObject({
+      message: 'Tempo could not prepare this. Add money to the pot so it can pay the fee.',
+    })
+  } finally {
+    chain.clients.mainnet.prepareTransactionRequest = real.mainnet
+    chain.clients.testnet.prepareTransactionRequest = real.testnet
+  }
+  expect(asked).toEqual(['mainnet'])
+  expect(mainDb.all('SELECT id FROM proposals WHERE pot_id = ?', id)).toEqual([])
+  expect(
+    mainDb.get<{ code: string; key: string | null }>(
+      'SELECT code, key FROM agents WHERE id = ?',
+      made.pairing.id,
+    ),
+  ).toEqual({ code: made.pairing.code, key: null })
+
+  // A device of a mainnet pot signs no limit in a token that only testnet has, and a device of
+  // a testnet pot none in a token that only mainnet has.
+  const key = privateKeyToAccount(generatePrivateKey()).address
+  const detail = (token: `0x${string}`): BudgetDetail => ({
+    agent: 'Claude',
+    key,
+    token,
+    amount: '5',
+    period: 86_400,
+    expiry: 1_900_000_000,
+  })
+  const asks = (network: string, token: `0x${string}`) =>
+    matches(
+      { config: null, network } as unknown as Pot,
+      { kind: 'budget', detail: detail(token) } as Proposal,
+      { calls: [keychainCall('budget', detail(token))] },
+    )
+  expect(asks('mainnet', usdce.token)).toBe(true)
+  expect(asks('mainnet', ousd)).toBe(true)
+  expect(asks('mainnet', alpha)).toBe(false)
+  expect(asks('testnet', usdce.token)).toBe(false)
+  expect(asks('testnet', alpha)).toBe(true)
+})
+
+test('the agent tool signs on the network of its pot', () => {
+  const wallet = (network?: 'testnet' | 'mainnet'): agentTool.Wallet => ({
+    server: 'http://pot.test',
+    pot: { id: 'pot', name: 'Pot', address: zeroAddress, ...(network ? { network } : {}) },
+    agentId: 'agent',
+    token: ousd,
+    key: generatePrivateKey(),
+    boosts: [],
+  })
+  const budget = { expiry: 1_900_000_000, amount: '5', period: 86_400 }
+  const storeOf = (w: agentTool.Wallet) => agentTool.tempoStore(w, budget)['tempo-cli.store'].state
+
+  // A mainnet pot: Tempo's mainnet is chain 4217, for the client, the Tempo CLI and its key.
+  const real = wallet('mainnet')
+  expect(agentTool.chainIdOf(real)).toBe(4217)
+  expect(agentTool.clientOf(real).chain.id).toBe(4217)
+  expect(storeOf(real).chainId).toBe(4217)
+  expect(storeOf(real).accessKeys[0]!.chainId).toBe(4217)
+
+  // A testnet pot, and a wallet from before pots had a network, sign on Moderato.
+  for (const test of [wallet('testnet'), wallet()]) {
+    expect(agentTool.chainIdOf(test)).toBe(42431)
+    expect<number>(agentTool.clientOf(test).chain.id).toBe(42431)
+    expect(storeOf(test).chainId).toBe(42431)
+  }
 })
